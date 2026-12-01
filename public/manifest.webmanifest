@@ -1,0 +1,16 @@
+{
+  "name": "La Marche du Roi",
+  "short_name": "Marche du Roi",
+  "description": "Rassemble ton armée sur la route et repousse les morts du roi liche Morvaïn.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#1d160d",
+  "theme_color": "#1d160d",
+  "icons": [
+    { "src": "icons/icone-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icone-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

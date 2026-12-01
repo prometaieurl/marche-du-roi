@@ -1,0 +1,566 @@
+:root {
+  color-scheme: dark; /* le jeu a un seul habillage, sombre : boutons et barres du navigateur le suivent */
+  --bg: #1d160d;
+  --ink: #f6ecd2;
+  --muted: #cbbd9a;
+  --gold: #e9bd4a;
+  --gold-deep: #a8781c;
+  --blue: #2f72d8;
+  --red: #cc3a2c;
+  --serif: 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, 'Noto Serif', 'Times New Roman', serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--serif);
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#game {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+#vignette,
+#flash {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+#vignette {
+  background: radial-gradient(ellipse at 50% 45%, transparent 58%, rgba(18, 12, 4, 0.45) 100%);
+}
+
+/* Éclair rouge quand l'armée perd des soldats */
+#flash {
+  opacity: 0;
+  background: radial-gradient(ellipse at 50% 60%, transparent 40%, rgba(200, 30, 10, 0.5) 100%);
+}
+
+#flash.show {
+  animation: fade 0.5s ease-out;
+}
+
+@keyframes fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* ---------- Bandeau du haut ---------- */
+
+#hud {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: max(8px, env(safe-area-inset-top)) 10px 6px;
+  pointer-events: none;
+}
+
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 5px 12px 5px 10px;
+  border: 1.5px solid var(--gold-deep);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(60, 46, 26, 0.92), rgba(30, 22, 12, 0.92));
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 230, 170, 0.18);
+}
+
+#where {
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0;
+  line-height: 1.1;
+}
+
+.label {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.value {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+}
+
+.value.small {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 15px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#gold {
+  color: var(--gold);
+}
+
+.icon {
+  width: 22px;
+  height: 22px;
+}
+
+#mute {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-height: 0;
+  padding: 8px;
+  border: 1.5px solid var(--gold-deep);
+  border-radius: 50%;
+  background: linear-gradient(180deg, rgba(60, 46, 26, 0.92), rgba(30, 22, 12, 0.92));
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  pointer-events: auto;
+}
+
+#mute svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#mute .speaker {
+  fill: var(--ink);
+}
+
+#mute .waves,
+#mute .cross {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+#mute .cross,
+#mute[aria-pressed='true'] .waves {
+  display: none;
+}
+
+#mute[aria-pressed='true'] .cross {
+  display: inline;
+  stroke: #e08a76;
+}
+
+/* Barre d'avancement : du château du roi à la forteresse ennemie */
+#progress {
+  position: fixed;
+  top: calc(max(8px, env(safe-area-inset-top)) + 54px);
+  left: 18px;
+  right: 18px;
+  height: 8px;
+  border: 1.5px solid rgba(0, 0, 0, 0.6);
+  border-radius: 6px;
+  background: rgba(30, 22, 12, 0.7);
+  pointer-events: none;
+}
+
+#progress-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #6fb2ff, var(--gold));
+}
+
+#progress-flag {
+  position: absolute;
+  right: -6px;
+  top: -7px;
+  width: 12px;
+  height: 18px;
+  border-radius: 2px;
+  background: var(--red);
+  box-shadow: 0 0 0 1.5px #3b0d07;
+}
+
+/* ---------- Nombres au-dessus des troupes ---------- */
+
+#badges {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.badge {
+  position: absolute;
+  left: 0;
+  top: 0;
+  min-width: 46px;
+  padding: 2px 10px 3px;
+  border: 2px solid #0e2b5c;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #5d9bff, #2f6ad0);
+  color: #fff;
+  font-size: 21px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+  will-change: transform;
+}
+
+.badge.enemy {
+  border-color: #4a0d07;
+  background: linear-gradient(180deg, #ef6a52, #b32a1d);
+}
+
+.badge.bump {
+  animation: bump 0.25s ease-out;
+}
+
+@keyframes bump {
+  40% {
+    scale: 1.25;
+  }
+}
+
+/* Vie du chef de fin : son nom et une barre */
+.badge.boss {
+  min-width: 150px;
+  padding: 3px 10px 6px;
+  font-size: 14px;
+}
+
+.boss-bar {
+  display: block;
+  height: 7px;
+  margin-top: 3px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.boss-bar > span {
+  display: block;
+  height: 100%;
+  background: #ffe08a;
+}
+
+/* ---------- Messages ---------- */
+
+#hint {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 10px);
+  margin: 0;
+  padding: 10px 14px;
+  border: 1.5px solid var(--gold-deep);
+  border-radius: 12px;
+  background: rgba(30, 22, 12, 0.86);
+  font-size: 15px;
+  font-style: italic;
+  text-align: center;
+  color: #ffe9ad;
+  pointer-events: none;
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.7;
+  }
+}
+
+#toast {
+  position: fixed;
+  left: 50%;
+  top: 92px;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border: 1.5px solid var(--gold-deep);
+  border-radius: 999px;
+  background: rgba(30, 22, 12, 0.92);
+  font-size: 15px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Annonce au centre de l'écran : début de niveau, arrivée du chef */
+#banner {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 27%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0 16px;
+  opacity: 0;
+  text-align: center;
+  pointer-events: none;
+  text-shadow: 0 2px 0 #5a3b08, 0 0 22px rgba(0, 0, 0, 0.75), 0 0 6px rgba(0, 0, 0, 0.8);
+}
+
+#banner-title {
+  font-size: clamp(28px, 9vw, 40px);
+  line-height: 1.1;
+  font-weight: 700;
+  font-variant: small-caps;
+  letter-spacing: 0.05em;
+  color: #fff3cf;
+}
+
+#banner-sub {
+  font-size: 18px;
+  font-style: italic;
+  color: #ffe9ad;
+}
+
+#banner.show {
+  animation: banner 2.4s ease-out;
+}
+
+@keyframes banner {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  12% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+  20% {
+    transform: scale(1);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+}
+
+/* ---------- Écrans plein cadre : menu, fin de bataille, chargement ---------- */
+
+#menu,
+#end {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 16px;
+  overflow-y: auto;
+  background: radial-gradient(ellipse at center, rgba(20, 14, 6, 0.4), rgba(12, 8, 3, 0.86));
+  text-align: center;
+}
+
+.scroll {
+  width: 100%;
+  max-width: 360px;
+  margin: auto;
+  padding: 20px 18px 22px;
+  border: 2px solid var(--gold-deep);
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(64, 49, 28, 0.96), rgba(32, 24, 13, 0.97));
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 230, 170, 0.25), inset 0 0 0 5px rgba(0, 0, 0, 0.18);
+}
+
+.scroll h1 {
+  margin: 0;
+  font-size: 31px;
+  line-height: 1.08;
+  font-variant: small-caps;
+  letter-spacing: 0.03em;
+  color: #ffe9ad;
+  text-shadow: 0 2px 0 #5a3b08, 0 4px 14px rgba(0, 0, 0, 0.6);
+}
+
+.scroll p {
+  margin: 10px 0 0;
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.scroll .overline {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-style: italic;
+  letter-spacing: 0.08em;
+}
+
+.scroll .section {
+  margin-top: 20px;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.scroll .story {
+  margin-top: 16px;
+  font-size: 13px;
+  font-style: italic;
+}
+
+.scroll .reward {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.rule {
+  display: flex;
+  justify-content: center;
+}
+
+.rule span {
+  width: 120px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--gold), transparent);
+}
+
+button {
+  font: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  min-height: 52px;
+  padding: 0 20px;
+  border: 2px solid #7a5510;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #f6d36b, #dba72c 55%, #c08a1c);
+  color: #33240a;
+  text-shadow: 0 1px 0 rgba(255, 240, 190, 0.6);
+  box-shadow: 0 3px 0 #6b480c, 0 5px 10px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 250, 220, 0.7);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:active {
+  transform: translateY(2px);
+  filter: brightness(0.94);
+}
+
+button:disabled {
+  border-color: #4a4334;
+  background: linear-gradient(180deg, #5d574a, #474236);
+  color: #b3ab97;
+  text-shadow: none;
+  box-shadow: 0 3px 0 #2e2a21;
+}
+
+.scroll > button {
+  width: 100%;
+  margin-top: 16px;
+}
+
+/* Améliorations : une carte par amélioration, avec son bouton d'achat */
+#upgrades {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.upgrade {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 8px 9px;
+  border: 1.5px solid #5b4829;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #3d301c, #2a2012);
+  text-align: left;
+}
+
+.upgrade-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.upgrade-level {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.upgrade-text {
+  min-height: 2.5em;
+  font-size: 12.5px;
+  line-height: 1.25;
+  color: #e6d9b8;
+}
+
+.upgrade button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 38px;
+  margin-top: 4px;
+  padding: 0 6px;
+  font-size: 15px;
+}
+
+.coin {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.5px solid #6b4a0c;
+  background: radial-gradient(circle at 35% 30%, #ffe08a, #e0a92a);
+}
+
+#end.lost h1 {
+  color: #ffb9a3;
+  text-shadow: 0 2px 0 #5a1408, 0 4px 14px rgba(0, 0, 0, 0.6);
+}
+
+#loading {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--bg);
+  font-size: 19px;
+  font-style: italic;
+  color: var(--muted);
+  text-align: center;
+}
