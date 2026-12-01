@@ -299,6 +299,15 @@ body {
   font-size: 14px;
 }
 
+/* Grand chef : plaque dorée, plus grande */
+.badge.boss.big {
+  min-width: 170px;
+  border-color: #5a3b08;
+  background: linear-gradient(180deg, #8a2a1d, #4d0f08);
+  box-shadow: 0 0 0 2px #e9bd4a, 0 3px 10px rgba(0, 0, 0, 0.55);
+  font-size: 15px;
+}
+
 .boss-bar {
   display: block;
   height: 7px;
@@ -312,6 +321,144 @@ body {
   display: block;
   height: 100%;
   background: #ffe08a;
+}
+
+/* ---------- Bastions et tours ---------- */
+
+#slots {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.slot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 34px;
+  height: 34px;
+  min-height: 0;
+  padding: 0;
+  border: 2px solid #5b4829;
+  border-radius: 50%;
+  background: rgba(30, 22, 12, 0.78);
+  color: #cbbd9a;
+  font-size: 20px;
+  line-height: 1;
+  text-shadow: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+  will-change: transform;
+}
+
+.slot.built {
+  width: 30px;
+  height: 30px;
+  font-size: 13px;
+  border-color: #7a6a48;
+  background: rgba(30, 40, 60, 0.85);
+  color: #e6ecff;
+}
+
+.slot.can {
+  border-color: #7a5510;
+  background: linear-gradient(180deg, #f6d36b, #dba72c 55%, #c08a1c);
+  color: #33240a;
+  box-shadow: 0 0 12px rgba(255, 215, 106, 0.7);
+  animation: breathe 1.4s ease-in-out infinite;
+}
+
+.slot.open {
+  outline: 3px solid #fff3cf;
+}
+
+#tower-menu {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: calc(max(10px, env(safe-area-inset-bottom)) + 118px);
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 10px 10px 10px;
+  border: 2px solid var(--gold-deep);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(64, 49, 28, 0.97), rgba(32, 24, 13, 0.98));
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+.tm-title {
+  margin: 0 30px 8px 2px;
+  font-size: 14px;
+  color: #ffe9ad;
+}
+
+.tm-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.tm-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-height: 58px;
+  padding: 6px 8px;
+  border: 2px solid #5b4829;
+  background: linear-gradient(180deg, #4a3a22, #2e2414);
+  color: var(--ink);
+  text-align: left;
+  text-shadow: none;
+}
+
+.tm-grid button:disabled {
+  opacity: 0.55;
+}
+
+.tm-grid button.sell {
+  border-color: #6b2a20;
+}
+
+.tm-name {
+  font-size: 15px;
+}
+
+.tm-text {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.tm-cost {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--gold);
+}
+
+.loot-icon {
+  display: inline-block;
+  width: 10px;
+  height: 11px;
+  border-radius: 2px 2px 4px 4px;
+  border: 1.5px solid #6b4a0c;
+  background: linear-gradient(180deg, #e0b25a, #9a6a1c);
+}
+
+.tm-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 30px;
+  min-height: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 18px;
+  line-height: 1;
 }
 
 /* ---------- Barre du bas : armée et sorts ---------- */
@@ -352,6 +499,14 @@ body {
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.troop.loot b {
+  color: var(--gold);
+}
+
+.troop.loot svg {
+  stroke: var(--gold);
 }
 
 #spells {
@@ -729,6 +884,71 @@ button:disabled {
 
 #detail-note b {
   color: #ffe9ad;
+}
+
+/* Choix des sorts emportés */
+#loadout {
+  margin-top: 12px;
+  text-align: left;
+}
+
+.loadout-title {
+  margin: 0 0 6px !important;
+  font-size: 12px !important;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.spell-picks {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.spell-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-height: 52px;
+  padding: 4px 2px;
+  border: 2px solid #5b4829;
+  background: linear-gradient(180deg, #3d301c, #2a2012);
+  color: #cbbd9a;
+  font-size: 11.5px;
+  font-weight: 400;
+  text-shadow: none;
+}
+
+.spell-pick svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.spell-pick .solid {
+  fill: currentColor;
+}
+
+.spell-pick.chosen {
+  border-color: #7a5510;
+  background: linear-gradient(180deg, #f6d36b, #dba72c 55%, #c08a1c);
+  color: #33240a;
+  font-weight: 700;
+}
+
+.spell-pick:disabled {
+  opacity: 0.45;
+}
+
+.loadout-text {
+  margin-top: 6px !important;
+  font-size: 12.5px !important;
+  color: #e6d9b8 !important;
 }
 
 /* Bâtiments du château */

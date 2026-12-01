@@ -3,10 +3,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { SOLDIERS, CAPTAIN, ENEMIES, BOSSES } from './config.js';
+import { SOLDIERS, CAPTAIN, ENEMIES, MINIBOSSES, BOSSES } from './config.js';
 
 // Tous les personnages du jeu : le capitaine, les soldats, les ennemis et les chefs.
-const UNITS = { capitaine: CAPTAIN, ...SOLDIERS, ...Object.fromEntries([...Object.entries(ENEMIES), ...Object.entries(BOSSES)].map(([id, def]) => [id, { pack: 'skeletons', ...def }])) };
+const UNITS = { capitaine: CAPTAIN, ...SOLDIERS, ...ENEMIES, ...MINIBOSSES, ...BOSSES };
 
 const BASE = `${import.meta.env.BASE_URL}models/`;
 const loader = new GLTFLoader();
@@ -23,6 +23,8 @@ const TEXTURES = {
   'heroes:Knight': 'heroes/knight_texture.png',
   'heroes:Rogue_Hooded': 'heroes/rogue_texture.png',
   'heroes:Mage': 'heroes/mage_texture.png',
+  'heroes:Rogue': 'heroes/rogue_texture.png',
+  'heroes:Barbarian': 'heroes/barbarian_texture.png',
 };
 const materials = {};
 export const packMaterial = (name) => materials[name];
@@ -101,7 +103,9 @@ function rigidToSkinned(mesh, toBone, boneIndex, skeleton, like) {
 // Un personnage KayKit est fait d'une dizaine de morceaux : on les fusionne en un corps (et
 // une paire d'yeux), bien moins coûteux à dessiner.
 // opacity : transparence du corps (les spectres).
-function bakeCharacter(gltf, { gear = {}, tint, opacity = 1, hide = [], material }) {
+// library : animations de tout le pack (les personnages d'un même pack partagent le même
+// squelette, ils peuvent donc s'emprunter leurs gestes).
+function bakeCharacter(gltf, { gear = {}, tint, opacity = 1, hide = [], material, library = {} }) {
   const root = cloneSkinned(gltf.scene);
   for (const name of hide) root.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name))?.removeFromParent();
   root.updateMatrixWorld(true);
@@ -164,7 +168,7 @@ function bakeCharacter(gltf, { gear = {}, tint, opacity = 1, hide = [], material
   }
   addSkinned(body, bodyMaterial, opacity === 1);
   addSkinned(eyes, eyeMaterial, false);
-  return { scene: root, clips: Object.fromEntries(gltf.animations.map((clip) => [clip.name, clip])), material: bodyMaterial };
+  return { scene: root, clips: { ...library, ...Object.fromEntries(gltf.animations.map((clip) => [clip.name, clip])) }, material: bodyMaterial };
 }
 
 // ---------- Chargement ----------
@@ -187,8 +191,15 @@ export async function loadAssets(decor) {
   ]);
   for (const pack of Object.keys(packs)) delete packs[pack]; // les paquets ne servent plus
 
+  // Toutes les animations de chaque pack : le mage peut emprunter le coup d'épée du chevalier.
+  const library = {};
+  files.forEach((file, i) => {
+    const pack = file.split('/')[0];
+    library[pack] ??= {};
+    for (const clip of characterFiles[i].animations) library[pack][clip.name] ??= clip;
+  });
   for (const [id, def] of Object.entries(UNITS)) {
     const gltf = characterFiles[files.indexOf(`${def.pack}/${def.model}`)];
-    characters[id] = bakeCharacter(gltf, { ...def, material: def.pack === 'heroes' ? `heroes:${def.model}` : def.pack });
+    characters[id] = bakeCharacter(gltf, { ...def, material: def.pack === 'heroes' ? `heroes:${def.model}` : def.pack, library: library[def.pack] });
   }
 }

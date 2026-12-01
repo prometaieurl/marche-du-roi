@@ -1,5 +1,7 @@
-// Les trois sorts : pluie de flèches, chaîne de foudre, mur de flammes. Leurs réglages sont
-// dans config.js (SPELLS) ; main.js gère les jauges et les boutons.
+// Les sorts qui frappent l'ennemi : pluie de flèches, chaîne de foudre, mur de flammes, grand
+// gel, météore. Leurs réglages sont dans config.js (SPELLS) ; main.js gère les jauges, les
+// boutons et les sorts qui agissent sur l'armée ou la muraille (renforts, maçons, bénédiction).
+// Ils ne frappent que les ennemis visibles à l'écran (inSight).
 import * as THREE from 'three';
 import { FIELD, SPELLS } from './config.js';
 
@@ -11,10 +13,11 @@ const TIP = new THREE.Vector3(0, 0, 1);
 
 // enemies : la liste des ennemis vivants (main.js). hurt(ennemi, dégâts) : blesse un ennemi.
 // flash() : éclair blanc sur tout l'écran.
-export function createSpells({ scene, fx, enemies, hurt, play, flash, viewDir, arrowGeometry, arrowMaterial }) {
+export function createSpells({ scene, fx, enemies, hurt, play, flash, viewDir, arrowGeometry, arrowMaterial, inSight }) {
   const timers = [];
   const later = (delay, run) => timers.push({ delay, run });
   const spot = new THREE.Vector3();
+  const visible = () => enemies.filter(inSight);
 
   // ---------- Pluie de flèches ----------
 
@@ -39,11 +42,11 @@ export function createSpells({ scene, fx, enemies, hurt, play, flash, viewDir, a
       const start = 0.1 + i * 0.4;
       later(start, () => {
         play('arrow', { volume: 1.6, rate: 0.85 });
-        for (const e of enemies.slice(0, 50)) dropArrow(e.x + (Math.random() - 0.5) * 0.3, e.z + e.speedNow * ARROW_FLIGHT);
-        for (let stray = 0; stray < 14; stray++) dropArrow((Math.random() - 0.5) * 2 * H, FIELD.spawn * Math.random() * 0.8);
+        for (const e of visible().slice(0, 50)) dropArrow(e.x + (Math.random() - 0.5) * 0.3, e.z + e.speedNow * ARROW_FLIGHT);
+        for (let stray = 0; stray < 14; stray++) dropArrow((Math.random() - 0.5) * 2 * H, FIELD.wall - Math.random() * 28);
       });
       later(start + ARROW_FLIGHT, () => {
-        for (const e of [...enemies]) hurt(e, (damage * power) / hits, { magic: true });
+        for (const e of visible()) hurt(e, (damage * power) / hits, { magic: true });
         fx.shake(0.12);
       });
     }
@@ -106,8 +109,8 @@ export function createSpells({ scene, fx, enemies, hurt, play, flash, viewDir, a
 
   function castBolt(power) {
     const { damage, jumps, fade, stun } = SPELLS.foudre;
-    const strongest = [...enemies].sort((a, b) => b.hp - a.hp).slice(0, jumps);
-    if (strongest.length === 0) return;
+    const strongest = visible().sort((a, b) => b.hp - a.hp).slice(0, jumps);
+    if (strongest.length === 0) return false;
     const chain = [strongest.shift()];
     while (strongest.length > 0) {
       const last = chain[chain.length - 1];
@@ -146,11 +149,78 @@ export function createSpells({ scene, fx, enemies, hurt, play, flash, viewDir, a
     fx.shake(0.2);
   }
 
-  const CAST = { pluie: castRain, foudre: castBolt, flammes: castFlames };
+  // ---------- Grand gel ----------
+
+  function castFreeze() {
+    const { time } = SPELLS.gel;
+    const targets = visible();
+    if (targets.length === 0) return false;
+    for (const e of targets) {
+      e.stun = Math.max(e.stun, e.boss ? time / 2 : time);
+      e.frozen = Math.max(e.frozen ?? 0, e.boss ? time / 2 : time);
+      fx.burst({ x: e.x, y: e.height * 0.5, z: e.z }, 5, { hue: 0xcfefff, from: 0.25, to: 0.05, life: 0.8, speed: 1, up: 0.8, lit: 1, spread: 0.4 });
+    }
+    flash();
+    fx.shake(0.25);
+    play('frost', { volume: 1.6 });
+    return true;
+  }
+
+  // ---------- Météore ----------
+
+  const meteorMaterial = new THREE.MeshBasicMaterial({ color: 0xffa040, toneMapped: false });
+  const meteorGeometry = new THREE.IcosahedronGeometry(0.7, 1);
+  const meteors = [];
+
+  // Le plus gros attroupement d'ennemis visibles : là où le météore fera le plus de dégâts.
+  function crowdedSpot(radius) {
+    let best = null;
+    let most = 0;
+    const targets = visible();
+    for (const e of targets) {
+      let count = 0;
+      for (const o of targets) if ((o.x - e.x) ** 2 + (o.z - e.z) ** 2 <= radius * radius) count += o.boss ? 4 : 1;
+      if (count > most) {
+        most = count;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  function castMeteor(power) {
+    const target = crowdedSpot(SPELLS.meteore.splash);
+    if (!target) return false;
+    const to = new THREE.Vector3(target.x, 0.3, Math.min(FIELD.wall - 1, target.z + target.speedNow * 0.9));
+    const mesh = new THREE.Mesh(meteorGeometry, meteorMaterial);
+    mesh.renderOrder = 6;
+    scene.add(mesh);
+    meteors.push({ mesh, from: new THREE.Vector3(to.x - 4, 20, to.z - 9), to, t: 0, power });
+    play('fire', { volume: 2, rate: 0.5 });
+    return true;
+  }
+
+  function landMeteor(meteor) {
+    const { damage, splash } = SPELLS.meteore;
+    for (const e of [...enemies]) {
+      const d2 = (e.x - meteor.to.x) ** 2 + (e.z - meteor.to.z) ** 2;
+      if (d2 <= splash * splash) hurt(e, damage * meteor.power * (1 - 0.4 * Math.sqrt(d2) / splash), { magic: true });
+    }
+    fx.burst(meteor.to, 40, { hue: 0xff7a2a, from: 0.6, to: 0.1, life: 0.9, speed: 4.5, up: 3, lit: 1, spread: 0.8 });
+    fx.burst(meteor.to, 20, { hue: 0x4a3f36, from: 0.6, to: 1.8, life: 1.6, speed: 2, up: 1.4, drag: 2, alpha: 0.6, spread: 1.2 });
+    fx.shake(1);
+    flash();
+    play('impact', { volume: 2, rate: 0.55, vary: 0 });
+    scene.remove(meteor.mesh);
+  }
+
+  const CAST = { pluie: castRain, foudre: castBolt, flammes: castFlames, gel: castFreeze, meteore: castMeteor };
 
   return {
     // Déclenche un sort ; power multiplie ses dégâts (résistance des ennemis, grimoire).
-    cast: (id, power) => CAST[id](power),
+    // Renvoie false s'il n'avait rien à frapper (le sort n'est alors pas consommé).
+    cast: (id, power) => CAST[id](power) !== false,
+    handles: (id) => Boolean(CAST[id]),
     // Le mur de flammes est-il allumé à cet endroit ? (main.js ralentit les ennemis qui y sont)
     burning: (z) => wall.time > 0 && Math.abs(z - SPELLS.flammes.at) < 0.9,
 
@@ -164,6 +234,13 @@ export function createSpells({ scene, fx, enemies, hurt, play, flash, viewDir, a
       if (wall.time > 0) {
         wall.time -= dt;
         for (const e of [...enemies]) if (Math.abs(e.z - SPELLS.flammes.at) < 0.9) hurt(e, SPELLS.flammes.damage * wall.power * dt, { magic: true, quiet: true });
+      }
+      for (let i = meteors.length - 1; i >= 0; i--) {
+        const meteor = meteors[i];
+        meteor.t += dt / 0.9;
+        if (meteor.t < 1) continue;
+        meteors.splice(i, 1);
+        landMeteor(meteor);
       }
     },
 
@@ -193,6 +270,14 @@ export function createSpells({ scene, fx, enemies, hurt, play, flash, viewDir, a
         bolt.meshes[1].material.opacity = glow;
       }
 
+      for (const meteor of meteors) {
+        meteor.mesh.position.lerpVectors(meteor.from, meteor.to, meteor.t * meteor.t);
+        meteor.mesh.rotation.x += dt * 6;
+        for (let i = 0; i < 3; i++) {
+          fx.emit({ x: meteor.mesh.position.x + (Math.random() - 0.5) * 0.6, y: meteor.mesh.position.y + (Math.random() - 0.5) * 0.6, z: meteor.mesh.position.z, life: 0.5, from: 0.9, to: 0.2, hue: Math.random() < 0.5 ? 0xff7a2a : 0xffd04a, alpha: 0.9, lit: 1 });
+        }
+      }
+
       const lit = wall.time > 0 ? Math.min(1, wall.time / 0.6, (SPELLS.flammes.time - wall.time) / 0.3) : 0;
       flameMaterial.opacity = lit * (0.45 + 0.15 * Math.random());
       wall.spark -= dt;
@@ -211,6 +296,8 @@ export function createSpells({ scene, fx, enemies, hurt, play, flash, viewDir, a
       for (const bolt of bolts) removeBolt(bolt);
       bolts.length = 0;
       wall.time = 0;
+      for (const meteor of meteors) scene.remove(meteor.mesh);
+      meteors.length = 0;
     },
   };
 }

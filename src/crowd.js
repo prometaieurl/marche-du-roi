@@ -9,21 +9,46 @@
 import * as THREE from 'three';
 import { SimplifyModifier } from 'three/addons/modifiers/SimplifyModifier.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { eyeMaterial } from './assets.js';
 
 const simplifier = new SimplifyModifier();
+const BAKED = ['position', 'normal', 'uv', 'skinIndex', 'skinWeight'];
 
-// Version allégée du corps d'un personnage, calculée une seule fois par personnage.
+// Copie d'une géométrie avec des attributs ordinaires (nombres à virgule), pour pouvoir
+// réunir le corps et les yeux même si le fichier les rangeait différemment.
+function plain(geometry) {
+  const copy = new THREE.BufferGeometry();
+  const count = geometry.attributes.position.count;
+  for (const name of BAKED) {
+    const source = geometry.attributes[name];
+    const size = name === 'uv' ? 2 : name === 'position' || name === 'normal' ? 3 : 4;
+    const values = new Float32Array(count * size);
+    if (source) for (let i = 0; i < count; i++) for (let c = 0; c < size; c++) values[i * size + c] = source.getComponent(i, c);
+    copy.setAttribute(name, new THREE.BufferAttribute(values, size));
+  }
+  copy.setIndex(geometry.index ? [...geometry.index.array] : [...Array(count).keys()]);
+  return copy;
+}
+
+// Version allégée du corps d'un personnage, calculée une seule fois par personnage. Les yeux
+// luisants des squelettes y sont ajoutés tels quels (ils sont minuscules) : la géométrie a
+// alors deux groupes, le corps et les yeux, dessinés chacun avec son matériau.
 const lighter = new Map();
 async function lightBody(character, triangles) {
   if (lighter.has(character)) return lighter.get(character);
   let body = null;
+  let eyes = null;
   character.scene.traverse((node) => {
-    if (node.isSkinnedMesh && node.userData.body) body = node;
+    if (!node.isSkinnedMesh) return;
+    if (node.userData.body) body = node;
+    else eyes = node;
   });
   const geometry = body.geometry;
   const current = geometry.index.count / 3;
   const remove = Math.max(0, Math.floor(geometry.attributes.position.count * (1 - triangles / current)));
-  const light = remove > 0 ? await simplifier.modify(geometry, remove) : geometry;
+  let light = remove > 0 ? await simplifier.modify(geometry, remove) : geometry;
+  if (eyes) light = mergeGeometries([plain(light), plain(eyes.geometry)], true);
   lighter.set(character, light);
   return light;
 }
@@ -81,6 +106,7 @@ function bakeClip(character, geometry, clipName, frames) {
     baked.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     baked.setAttribute('uv', geometry.attributes.uv);
     baked.setIndex(geometry.index);
+    for (const group of geometry.groups) baked.addGroup(group.start, group.count, group.materialIndex);
     baked.computeBoundingSphere();
     result.push(baked);
   }
@@ -98,11 +124,14 @@ export async function createCrowd(scene, specs) {
   const types = {};
   for (const [type, spec] of Object.entries(specs)) {
     const geometry = await lightBody(spec.character, spec.triangles ?? 1100);
+    const material = geometry.groups.length > 1 ? [spec.character.material, eyeMaterial] : spec.character.material;
     const clips = {};
     for (const [name, [clipName, frames]] of Object.entries(spec.clips)) {
       const { frames: geometries, duration } = bakeClip(spec.character, geometry, clipName, frames);
       const meshes = geometries.map((frame) => {
-        const mesh = new THREE.InstancedMesh(frame, spec.character.material, spec.capacity);
+        const mesh = new THREE.InstancedMesh(frame, material, spec.capacity);
+        // Une teinte par personnage (gelé, frappé...) : blanc = couleurs d'origine.
+        mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(spec.capacity * 3).fill(1), 3);
         mesh.count = 0;
         mesh.castShadow = true;
         mesh.frustumCulled = false; // les personnages sont répartis sur toute la route
@@ -119,12 +148,13 @@ export async function createCrowd(scene, specs) {
   const turn = new THREE.Quaternion();
   const size = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
+  const white = new THREE.Color(1, 1, 1);
 
   return {
     begin() {
       for (const clips of Object.values(types)) for (const clip of Object.values(clips)) clip.used.fill(0);
     },
-    put(type, clipName, x, y, z, yaw, time, scale) {
+    put(type, clipName, x, y, z, yaw, time, scale, tint = white) {
       const clip = types[type][clipName];
       const frames = clip.meshes.length;
       const frame = ((Math.floor((time / clip.duration) * frames) % frames) + frames) % frames;
@@ -134,6 +164,7 @@ export async function createCrowd(scene, specs) {
       clip.used[frame] = slot + 1;
       matrix.compose(place.set(x, y, z), turn.setFromAxisAngle(up, yaw), size.setScalar(scale));
       mesh.setMatrixAt(slot, matrix);
+      mesh.setColorAt(slot, tint);
     },
     end() {
       for (const clips of Object.values(types)) {
@@ -141,7 +172,7 @@ export async function createCrowd(scene, specs) {
           clip.meshes.forEach((mesh, frame) => {
             mesh.count = clip.used[frame];
             mesh.visible = mesh.count > 0; // rien à dessiner : on ne le demande même pas à la carte graphique
-            if (mesh.count > 0) mesh.instanceMatrix.needsUpdate = true;
+            if (mesh.count > 0) mesh.instanceMatrix.needsUpdate = mesh.instanceColor.needsUpdate = true;
           });
         }
       }

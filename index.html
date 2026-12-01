@@ -54,6 +54,9 @@
 
     <!-- Nombres qui suivent les troupes à l'écran : taille de l'armée, vie des chefs -->
     <div id="badges"></div>
+    <!-- Boutons des bastions, au bord de la route : toucher pour bâtir une tour -->
+    <div id="slots" hidden></div>
+    <div id="tower-menu" hidden></div>
 
     <p id="hint" hidden>Glisse le doigt pour placer ton armée face aux ennemis</p>
     <div id="toast" hidden></div>
@@ -73,6 +76,10 @@
         <span class="troop" title="Mages">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 21 15 9M14 4l1.5 2.5L18 8l-2.5 1.5L14 12l-1.5-2.5L10 8l2.5-1.5z" /></svg>
           <b id="army-mage">0</b>
+        </span>
+        <span class="troop loot" title="Butin pour les tours">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14l-1.5 11h-11z" /><path d="M8 9V7a4 4 0 0 1 8 0v2" /><path d="M10 14h4" /></svg>
+          <b id="loot">0</b>
         </span>
       </div>
       <div id="spells"></div>
@@ -98,6 +105,7 @@
           <h2 id="detail-title"></h2>
           <p id="detail-text"></p>
           <p id="detail-note"></p>
+          <div id="loadout"></div>
           <button id="go" type="button">Défendre !</button>
         </div>
         <p class="section">Le château</p>

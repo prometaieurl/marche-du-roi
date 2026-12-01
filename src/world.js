@@ -14,6 +14,7 @@ export const DECOR_MODELS = [
   'tree_single_A', 'tree_single_B', 'trees_A_large', 'trees_A_medium', 'trees_A_small', 'trees_B_large', 'trees_B_medium',
   'trees_B_small', 'hills_A_trees', 'hills_B_trees', 'hills_C_trees', 'mountain_A_grass_trees', 'mountain_B_grass_trees',
   'mountain_C_grass_trees', 'rock_single_A', 'rock_single_B', 'rock_single_C', 'rock_single_E', 'projectile_catapult',
+  'building_tower_catapult_blue',
 ];
 
 const H = FIELD.half;

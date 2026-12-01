@@ -1,7 +1,7 @@
 // Objets 3D des portes et des chefs. Leurs règles sont appliquées dans main.js.
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { FIELD, BOSSES, SOLDIERS } from './config.js';
+import { FIELD, SOLDIERS } from './config.js';
 import { characters } from './assets.js';
 
 const H = FIELD.half;
@@ -22,17 +22,19 @@ export function gateLook(gate, fog = false) {
         : { text: hidden(`−${-value}`), sub: 'soldats', color: '#cc3a2c', edge: '#6b130b' };
     }
     case 'mul':
-      return { text: hidden(`×${gate.value}`), sub: 'toute l’armée', color: '#d9a52b', edge: '#7a5510' };
+      return { text: hidden(`×${gate.value}`), sub: gate.cap ? `jusqu’à +${gate.cap}` : 'toute l’armée', color: '#d9a52b', edge: '#7a5510' };
     case 'div':
       return { text: hidden(`÷${gate.value}`), sub: 'toute l’armée', color: '#8a3bb0', edge: '#3d1250' };
     case 'gamble':
-      return { text: '×3 ou ÷2', sub: 'une chance sur deux', color: '#6b46c1', edge: '#2e1a63', small: true };
+      return { text: '×3 ou ÷2', sub: gate.cap ? `pile ou face · max +${gate.cap}` : 'une chance sur deux', color: '#6b46c1', edge: '#2e1a63', small: true };
     case 'swap':
       return { text: `${SOLDIERS[gate.from].name} →`, sub: `deviennent ${SOLDIERS[gate.to].name.toLowerCase()}`, color: '#1f8f8a', edge: '#0b3d3b', small: true };
     case 'sacrifice':
       return { text: '−25 %', sub: 'mais un sort rechargé', color: '#8c2f39', edge: '#3d0d13' };
     case 'pact':
       return { text: 'Pacte', sub: 'or ×2, ennemis plus rapides', color: '#5c3a8a', edge: '#24123d' };
+    case 'loot':
+      return { text: hidden(`+${gate.value}`), sub: 'butin pour les tours', color: '#b0782a', edge: '#4d300a' };
     default:
       return { text: '?', sub: '', color: '#555', edge: '#222' };
   }
@@ -166,23 +168,23 @@ export function buildGateRow(scene, gates, z) {
 
 // ---------- Chefs ----------
 
-// Un chef est un personnage entier et animé (il n'y en a qu'un à la fois).
-export function buildBoss(scene, kind) {
-  const def = BOSSES[kind];
+// Un chef est un personnage entier et animé, plus détaillé que la troupe (il y en a un ou deux
+// à la fois). def : ses réglages (MINIBOSSES ou BOSSES).
+export function buildBoss(scene, kind, def) {
   const character = characters[kind];
   const model = cloneSkinned(character.scene);
   model.scale.setScalar(def.scale);
   scene.add(model);
   const mixer = new THREE.AnimationMixer(model);
   const action = (name, once) => {
-    const made = mixer.clipAction(character.clips[name]);
+    const made = mixer.clipAction(character.clips[name] ?? character.clips.Idle);
     if (once) {
       made.setLoop(THREE.LoopOnce);
       made.clampWhenFinished = true;
     }
     return made;
   };
-  const clips = { walk: action(def.walk), idle: action('Idle'), taunt: action('Taunt'), attack: action('1H_Melee_Attack_Chop'), death: action('Death_A', true) };
+  const clips = { walk: action(def.walk), idle: action(def.idle ?? 'Idle'), taunt: action(def.taunt ?? 'Taunt'), attack: action(def.attack ?? '1H_Melee_Attack_Chop'), death: action(def.death ?? 'Death_A', true) };
   clips.walk.timeScale = def.walkSpeed;
   clips.walk.play();
   let shown = clips.walk;
