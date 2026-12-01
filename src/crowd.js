@@ -140,6 +140,7 @@ export async function createCrowd(scene, specs) {
         for (const clip of Object.values(clips)) {
           clip.meshes.forEach((mesh, frame) => {
             mesh.count = clip.used[frame];
+            mesh.visible = mesh.count > 0; // rien à dessiner : on ne le demande même pas à la carte graphique
             if (mesh.count > 0) mesh.instanceMatrix.needsUpdate = true;
           });
         }

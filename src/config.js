@@ -1,84 +1,155 @@
-// Tous les réglages de La Marche du Roi : c'est le fichier à modifier pour équilibrer le jeu.
-// Unités : une « case » vaut à peu près un mètre ; la route avance vers les z négatifs.
+// Tous les réglages du Dernier Rempart : c'est le fichier à modifier pour équilibrer le jeu.
+// Unités : une « case » vaut à peu près un mètre. La route descend de l'horizon (z négatif,
+// d'où viennent les ennemis) vers la muraille du château (z positif, en bas de l'écran).
 
-// Route : demi-largeur (du milieu au mur) et taille des murets qui la bordent.
-export const ROAD = { half: 3.6, wallScale: 0.72 };
+// Champ de bataille. half : demi-largeur de la route. spawn : où apparaissent ennemis et portes.
+// front : ligne de l'armée. wall : pied de la muraille.
+export const FIELD = { half: 4.2, spawn: -32, front: 0, wall: 8.6 };
 
-// Armée. speed : vitesse de marche. spacing : écart entre deux soldats dans la troupe.
-// width : demi-largeur maximale de la troupe ; au-delà, elle s'allonge en colonne, ce qui lui
-// permet de tenir sur une moitié de route et d'éviter les pièges de l'autre côté.
-// shown : nombre de soldats dessinés au plus (au-delà, c'est le nombre affiché qui compte).
-// steer : sensibilité du doigt (largeur de route parcourue pour une largeur d'écran glissée).
-export const ARMY = { speed: 5.5, spacing: 0.4, width: 1.55, shown: 140, steer: 1.6 };
+// Armée. spacing : écart entre deux soldats. maxCols : soldats de front, au plus (la troupe
+// couvre alors à peu près la moitié de la route : l'autre moitié reste ouverte).
+// shown : soldats dessinés au plus. steer : sensibilité du doigt. speed : vitesse de
+// déplacement en travers de la route.
+export const ARMY = { spacing: 0.42, maxCols: 9, shown: 150, steer: 1.6, speed: 9 };
 
-// Flèches tirées par l'armée vers l'avant : rate par seconde au départ, plus perSoldier par
-// soldat, sans dépasser maxRate. Une flèche qui touche une porte « + » ou « − » fait monter
-// son chiffre ; une flèche qui touche un squelette lui retire `damage` point de vie (il en faut
-// donc trois pour un simple squelette : la mêlée reste le cœur de la bataille).
-export const ARROWS = { rate: 2.2, perSoldier: 0.04, maxRate: 9, speed: 26, range: 30, damage: 0.34 };
+// Soldats. hp : coups encaissés. dps : dégâts par seconde au corps à corps. fire : secondes
+// entre deux tirs. damage : dégâts d'un tir. splash : rayon de l'explosion (mages).
+// range : portée des tirs. model / hide / tint / scale : apparence.
+export const SOLDIERS = {
+  chevalier: { name: 'Chevaliers', one: 'chevalier', hp: 3, dps: 1.3, pack: 'heroes', model: 'Knight', hide: ['1H_Sword_Offhand', 'Badge_Shield', 'Rectangle_Shield', 'Spike_Shield', '2H_Sword', 'Knight_Cape'], tint: 0xc9d6ec, scale: 0.44 },
+  archer: { name: 'Archers', one: 'archer', hp: 1, fire: 1.1, damage: 1, range: 34, pack: 'heroes', model: 'Rogue_Hooded', hide: ['Knife_Offhand', '1H_Crossbow', 'Knife', 'Throwable'], scale: 0.44 },
+  mage: { name: 'Mages', one: 'mage', hp: 1, fire: 2.6, damage: 2.4, splash: 1.15, range: 17, pack: 'heroes', model: 'Mage', hide: ['Spellbook', 'Spellbook_open', '1H_Wand'], scale: 0.44 },
+};
+export const SOLDIER_TYPES = Object.keys(SOLDIERS);
 
-// Mêlée : soldats et squelettes tombent un pour un (un soldat contre un point de vie ennemi).
-// Plus la mêlée est grande, plus elle va vite : rate + perUnit × taille du plus petit camp.
-export const BATTLE = { rate: 6, perUnit: 0.3 };
+// Le capitaine, au centre de la ligne : c'est lui que le doigt déplace.
+export const CAPTAIN = { pack: 'heroes', model: 'Knight', hide: ['1H_Sword_Offhand', 'Rectangle_Shield', 'Round_Shield', 'Spike_Shield', '2H_Sword'], scale: 0.56 };
 
-// Personnages. model : fichier 3D. hide : pièces du fichier qu'on n'affiche pas. gear : objets
-// tenus en main droite (r) et gauche (l). tint : teinte. scale : taille. hp : points de vie
-// (un soldat tombe pour chaque point de vie retiré au contact).
-export const UNITS = {
-  capitaine: { pack: 'heroes', model: 'Knight', hide: ['1H_Sword_Offhand', 'Rectangle_Shield', 'Round_Shield', 'Spike_Shield', '2H_Sword'], scale: 0.56 },
-  soldat: { pack: 'heroes', model: 'Knight', hide: ['1H_Sword_Offhand', 'Badge_Shield', 'Rectangle_Shield', 'Spike_Shield', '2H_Sword', 'Knight_Cape'], tint: 0xc9d6ec, scale: 0.42 },
-  archer: { pack: 'heroes', model: 'Rogue_Hooded', hide: ['Knife_Offhand', '1H_Crossbow', 'Knife', 'Throwable'], scale: 0.42 },
-  squelette: { pack: 'skeletons', model: 'Skeleton_Minion', gear: { r: 'Skeleton_Blade' }, scale: 0.5, hp: 1 },
-  brute: { pack: 'skeletons', model: 'Skeleton_Warrior', gear: { r: 'Skeleton_Axe', l: 'Skeleton_Shield_Large_A' }, scale: 0.62, hp: 4 },
-  seigneur: { pack: 'skeletons', model: 'Skeleton_Warrior', gear: { r: 'Skeleton_Axe', l: 'Skeleton_Shield_Large_B' }, tint: 0xff9180, scale: 1.35 },
-  liche: { pack: 'skeletons', model: 'Skeleton_Mage', gear: { r: 'Skeleton_Staff' }, tint: 0xc9a2ff, scale: 1.35 },
+// Ennemis. hp : points de vie (multipliés par la difficulté du niveau). speed : vitesse.
+// dps : dégâts par seconde contre l'armée au contact. wall : dégâts par seconde contre la
+// muraille. cost : poids dans une vague (et charge de sort gagnée quand il tombe).
+// Particularités : shield : part des flèches qu'il encaisse quand on lui tire de face.
+// ghost : traverse les chevaliers sans s'arrêter. shoot : tire de loin sur l'armée.
+// blast : explose au contact (dégâts contre l'armée, contre la muraille). raise : relève un
+// squelette tous les `every` secondes en restant à distance (holdAt). lore : bestiaire.
+export const ENEMIES = {
+  squelette: { name: 'Squelette', model: 'Skeleton_Minion', gear: { r: 'Skeleton_Blade' }, scale: 0.5, hp: 3, speed: 2.21, dps: 1, wall: 2, cost: 1, walk: 'Walking_D_Skeletons', walkSpeed: 1.6, lore: 'Le gros des troupes de Morvaïn : des morts sans nom, sans peur et sans fatigue.' },
+  eclaireur: { name: 'Éclaireur', model: 'Skeleton_Rogue', gear: {}, scale: 0.45, hp: 2, speed: 4.29, dps: 0.8, wall: 1.5, cost: 1, walk: 'Running_B', walkSpeed: 1.6, lore: 'Rapide et léger, il file vers la muraille par le côté que tu ne gardes pas.' },
+  garde: { name: 'Garde', model: 'Skeleton_Minion', gear: { r: 'Skeleton_Blade', l: 'Skeleton_Shield_Small_A' }, tint: 0xa9c4f2, scale: 0.55, hp: 6, speed: 1.82, dps: 1.3, wall: 2, cost: 2, shield: 0.25, walk: 'Walking_D_Skeletons', walkSpeed: 1.4, lore: 'Son bouclier arrête les flèches qui le frappent de face. Les mages et les chevaliers en viennent à bout.' },
+  brute: { name: 'Brute', model: 'Skeleton_Warrior', gear: { r: 'Skeleton_Axe', l: 'Skeleton_Shield_Large_A' }, scale: 0.66, hp: 16, speed: 1.43, dps: 3, wall: 5, cost: 4, walk: 'Walking_C', walkSpeed: 1.3, lore: 'Une montagne d’os : il faut beaucoup de coups pour l’abattre, et chacun des siens fauche un homme.' },
+  arbaletrier: { name: 'Arbalétrier', model: 'Skeleton_Rogue', gear: { r: 'Skeleton_Crossbow' }, scale: 0.5, hp: 4, speed: 1.95, dps: 0.5, wall: 1.5, cost: 2.5, shoot: { range: 11, every: 1.6, damage: 1 }, walk: 'Walking_A', walkSpeed: 1.6, lore: 'Il s’arrête hors de portée des épées et tire sur tes soldats. Tes archers doivent le faire taire.' },
+  sapeur: { name: 'Sapeur', model: 'Skeleton_Minion', gear: {}, tint: 0xffa45c, scale: 0.5, hp: 4, speed: 3.51, dps: 0, wall: 0, cost: 2.5, blast: { army: 6, wall: 22 }, walk: 'Running_A', walkSpeed: 1.2, lore: 'Chargé de poudre, il court vers la muraille et explose. Mieux vaut qu’il saute sur tes soldats que sur tes pierres.' },
+  spectre: { name: 'Spectre', model: 'Skeleton_Rogue', gear: {}, tint: 0x9fe8ff, opacity: 0.55, scale: 0.52, hp: 6, speed: 2.47, dps: 0, wall: 2, cost: 2.5, ghost: true, walk: 'Walking_D_Skeletons', walkSpeed: 2, lore: 'Les épées le traversent comme de la brume. Seuls les flèches et les sorts l’atteignent.' },
+  necromancien: { name: 'Nécromancien', model: 'Skeleton_Mage', gear: { r: 'Skeleton_Staff' }, tint: 0x9dffb0, scale: 0.56, hp: 9, speed: 1.56, dps: 0.6, wall: 1, cost: 5, raise: { every: 4, holdAt: -21 }, walk: 'Walking_A', walkSpeed: 1.4, lore: 'Il reste en arrière et relève sans cesse de nouveaux squelettes. Abats-le en priorité.' },
 };
 
-// Améliorations achetées entre deux batailles, avec l'or gagné. cost : prix du premier
-// niveau, multiplié par growth à chaque niveau. step : ce que rapporte chaque niveau.
-export const UPGRADES = {
-  recrues: { name: 'Recrues', text: (v) => `${v} soldats au départ`, base: 3, step: 2, cost: 30, growth: 1.5, max: 20 },
-  archers: { name: 'Archers', text: (v) => `tir ×${v.toLocaleString('fr-FR')}`, base: 1, step: 0.2, cost: 40, growth: 1.55, max: 12 },
-  fleches: { name: 'Flèches bénies', text: (v) => `+${v} par flèche sur une porte`, base: 1, step: 1, cost: 60, growth: 1.7, max: 8 },
-  tresor: { name: 'Trésor', text: (v) => `or ×${v.toLocaleString('fr-FR')}`, base: 1, step: 0.25, cost: 50, growth: 1.6, max: 10 },
+// Chefs de fin de niveau : ils arrivent avec la dernière vague. hp est multiplié comme celui
+// des autres ennemis. cleave : toutes les `every` secondes, un coup qui fauche `kills` soldats.
+// fog : son brouillard cache le chiffre des portes. raise : comme le nécromancien.
+export const BOSSES = {
+  bourreau: { name: 'Le Bourreau', model: 'Skeleton_Warrior', gear: { r: 'Skeleton_Axe', l: 'Skeleton_Shield_Large_B' }, tint: 0xff9180, scale: 1.35, hp: 260, speed: 0.98, dps: 5, wall: 18, cost: 40, cleave: { every: 5, kills: 10 }, walk: 'Walking_C', walkSpeed: 0.9, lore: 'Le bras armé de Morvaïn. Chaque coup de sa hache ouvre une brèche dans les rangs.' },
+  dame: { name: 'La Dame des Marais', model: 'Skeleton_Mage', gear: { r: 'Skeleton_Staff' }, tint: 0x9fd8b0, scale: 1.3, hp: 320, speed: 0.78, dps: 3, wall: 14, cost: 50, fog: true, raise: { every: 2.6, holdAt: -16 }, walk: 'Walking_A', walkSpeed: 0.9, lore: 'Elle noie le champ de bataille dans la brume : on ne lit plus les portes.' },
 };
-export const upgradeValue = (id, level) => +(UPGRADES[id].base + UPGRADES[id].step * level).toFixed(2);
-export const upgradeCost = (id, level) => Math.round(UPGRADES[id].cost * UPGRADES[id].growth ** level);
 
-// Difficulté : multiplie la taille des troupes de squelettes (squads) et celle de la horde
-// finale et de son chef (horde), par rapport à ce que prévoit le générateur de niveaux.
-// Le premier niveau est épargné ; la difficulté complète est atteinte au niveau 7.
-// Réglée avec les joueurs simulés : un joueur moyen gagne environ trois fois sur quatre.
-export const DIFFICULTY = { squads: 1.9, horde: 2.8 };
+// Muraille. hp : points de vie. archers : dégâts par seconde des archers des remparts, qui
+// tirent sur les ennemis qui frappent la muraille.
+export const WALL = { hp: 140, archers: 2.6 };
 
-// Récompense d'une victoire : base + perLevel × niveau + perSurvivor × survivants.
-export const REWARD = { base: 25, perLevel: 8, perSurvivor: 1 };
+// Portes : elles descendent la route vers l'armée ; celle sous le capitaine s'applique.
+// speed : vitesse de descente. Une flèche qui touche une porte « + » ou « − » fait monter son
+// chiffre de `arrowGain` (une porte blindée de `armoredGain` seulement).
+export const GATES = { speed: 3.6, arrowGain: 0.3, armoredGain: 0.1 };
 
-// L'histoire : le roi liche Morvaïn a réveillé les morts du royaume. Chaque niveau est une
-// étape de la marche du roi vers sa citadelle.
-export const STORY = 'Le roi liche Morvaïn a réveillé les morts du royaume. Le jeune roi marche à leur rencontre : chaque village traversé grossit son armée.';
+// Sorts : chacun a sa jauge, remplie par les ennemis abattus (leur coût). cost : points à
+// accumuler, plus growth à chaque usage. damage est multiplié par la résistance des ennemis
+// du niveau, pour que les sorts restent utiles jusqu'au bout.
+export const SPELLS = {
+  pluie: { name: 'Pluie de flèches', short: 'Flèches', cost: 45, growth: 15, damage: 3, hits: 3, text: 'blesse tous les ennemis' },
+  foudre: { name: 'Chaîne de foudre', short: 'Foudre', cost: 75, growth: 25, damage: 16, jumps: 6, fade: 0.85, stun: 2.5, text: 'foudroie et paralyse les plus costauds' },
+  flammes: { name: 'Mur de flammes', short: 'Flammes', cost: 100, growth: 35, damage: 7, time: 7, slow: 0.45, at: -11, text: 'une ligne de feu en travers de la route' },
+};
+
+// Cartes proposées entre deux vagues (on en choisit une parmi trois). Leurs effets durent
+// jusqu'à la fin du niveau. needs : condition pour qu'elle puisse sortir.
+export const CARDS = {
+  flechesFeu: { name: 'Flèches enflammées', text: 'Dégâts des archers +40 %', icon: 'arrow' },
+  arcsLongs: { name: 'Arcs longs', text: 'Cadence des archers +30 %', icon: 'arrow' },
+  plates: { name: 'Armures de plates', text: 'Chevaliers : +2 points de vie', icon: 'shield' },
+  lames: { name: 'Lames bénies', text: 'Dégâts des chevaliers +50 %', icon: 'sword' },
+  braises: { name: 'Mages ardents', text: 'Dégâts des mages +50 %', icon: 'fire', needs: 'mage' },
+  souffle: { name: 'Grand souffle', text: 'Explosions des mages 40 % plus larges', icon: 'fire', needs: 'mage' },
+  renfortsK: { name: 'Renforts de la caserne', text: 'Des chevaliers rejoignent l’armée', icon: 'sword' },
+  renfortsA: { name: 'Archers du village', text: 'Des archers rejoignent l’armée', icon: 'arrow' },
+  macons: { name: 'Maçons', text: 'Muraille réparée de 30 %, +20 % de vie maximale', icon: 'wall' },
+  huile: { name: 'Huile bouillante', text: 'Les ennemis au pied de la muraille brûlent', icon: 'wall' },
+  remparts: { name: 'Garde des remparts', text: 'Archers des remparts ×2', icon: 'wall' },
+  benediction: { name: 'Bannières bénies', text: 'Portes « + » : +30 % à leur passage', icon: 'gate' },
+  contre: { name: 'Contre-malédiction', text: 'Les portes « − » et « ÷ » coûtent moitié moins', icon: 'gate' },
+  multi: { name: 'Science des nombres', text: 'Les portes « × » valent un cran de plus', icon: 'gate' },
+  echo: { name: 'Écho des runes', text: 'Les sorts se rechargent 35 % plus vite', icon: 'spell' },
+  percant: { name: 'Tir perçant', text: 'Chaque flèche traverse un ennemi de plus', icon: 'arrow' },
+  butin: { name: 'Butin', text: 'Or gagné à ce niveau +50 %', icon: 'gold' },
+};
+
+// Bâtiments du château, améliorés avec l'or entre deux batailles. cost : prix du premier
+// niveau, multiplié par growth à chaque niveau.
+export const BUILDINGS = {
+  caserne: { name: 'Caserne', text: (l) => `${5 + 2 * l} chevaliers au départ`, cost: 40, growth: 1.55, max: 15 },
+  archerie: { name: 'Archerie', text: (l) => `${4 + 2 * l} archers au départ, dégâts ×${(1 + 0.08 * l).toLocaleString('fr-FR')}`, cost: 40, growth: 1.55, max: 15 },
+  mages: { name: 'Tour des mages', text: (l) => (l === 0 ? 'Débloque les mages' : `${l} mage${l > 1 ? 's' : ''} au départ, dégâts ×${(1 + 0.1 * (l - 1)).toLocaleString('fr-FR')}`), cost: 120, growth: 1.7, max: 12 },
+  forge: { name: 'Forge', text: (l) => `Chevaliers : ${3 + Math.floor(l / 2)} PV, dégâts ×${(1 + 0.1 * l).toLocaleString('fr-FR')}`, cost: 60, growth: 1.6, max: 12 },
+  muraille: { name: 'Muraille', text: (l) => `${Math.round(WALL.hp * (1 + 0.15 * l))} PV, archers des remparts ×${(1 + 0.35 * l).toLocaleString('fr-FR')}`, cost: 50, growth: 1.55, max: 12 },
+  grimoire: { name: 'Grimoire', text: (l) => `Sorts ${Math.round(100 * (1 + 0.12 * l))} % de puissance, recharge −${Math.min(50, 6 * l)} %`, cost: 70, growth: 1.65, max: 10 },
+};
+export const buildingCost = (id, level) => Math.round(BUILDINGS[id].cost * BUILDINGS[id].growth ** level);
+
+// Récompense d'une victoire : base + perLevel × niveau, plus un quart par étoile au-delà de
+// la première. La première victoire à un niveau rapporte le double.
+export const REWARD = { base: 40, perLevel: 14 };
+
+// Difficulté générale : multiplie la taille des vagues et la résistance des ennemis.
+// Réglée avec les joueurs simulés (src/simulate.js) : un joueur moyen gagne environ trois
+// niveaux sur quatre du premier coup, un débutant environ un sur deux.
+export const DIFFICULTY = { waves: 1.6, hp: 1.25 };
+
+// ---------- Histoire et campagne ----------
+
+export const STORY = 'Morvaïn, le roi liche, marche sur Hautval, le dernier château libre du royaume. Le roi a rassemblé ce qui reste de ses chevaliers, de ses archers et de ses mages devant la grande porte. Ici, on ne recule plus.';
+
+// Régions de la campagne : cinq niveaux chacune. stars : étoiles nécessaires pour l'ouvrir.
 export const REGIONS = [
-  ['Le Pont de Brumeval', 'Les morts ont franchi la rivière. Rassemble les hommes en chemin et reprends le pont.'],
-  ['La Route des Saules', 'Les villages du bord de route ouvrent leurs portes : chaque bannière franchie, ce sont des bras en plus.'],
-  ['Le Col du Corbeau', 'Le col est étroit et les pièges nombreux. Garde ta troupe groupée.'],
-  ['Les Marais de Cendre', 'Ici reposaient les soldats d’une guerre oubliée. Ils se sont relevés, et ils ont choisi leur camp.'],
-  ['La Forêt Murmurante', 'Le Gardien de la forêt a prêté serment à Morvaïn. Il faudra le faire taire.'],
-  ['Les Mines d’Argent', 'Les mineurs se sont barricadés. Libère-les : ils sauront se battre.'],
-  ['La Vallée des Rois', 'Les tombeaux des anciens rois sont ouverts. Leurs gardes ne reconnaissent plus personne.'],
-  ['Le Gué de Pierre-Grise', 'La rivière charrie des os. La horde est plus nombreuse que jamais.'],
-  ['Les Remparts de Hautval', 'La dernière ville libre tient encore. Brise l’encerclement.'],
-  ['La Citadelle de Morvaïn', 'Au bout de la route, le roi liche t’attend. Que la marche s’achève ici.'],
+  { name: 'La Marche de Brumeval', stars: 0, text: 'Les premiers morts sortent du brouillard. Ils sont lents, mais ils sont nombreux.' },
+  { name: 'Les Marais de Cendre', stars: 9, text: 'Les soldats d’une guerre oubliée se relèvent de la vase, menés par la Dame des Marais.' },
+  { name: 'Le Col du Corbeau', stars: 20, text: 'Morvaïn lance ses troupes d’élite à travers le col. Le Bourreau est de retour.' },
 ];
-// Après la citadelle, la marche recommence dans des terres plus hostiles.
-export function region(level) {
-  const [name, text] = REGIONS[(level - 1) % REGIONS.length];
-  const round = Math.floor((level - 1) / REGIONS.length);
-  return { name: round > 0 ? `${name} ${['', 'II', 'III', 'IV', 'V'][Math.min(round, 4)]}` : name, text };
-}
-const BOSSES = ['Le Sergent des Os', 'Le Passeur', 'Le Gardien du Col', 'La Dame des Marais', 'Le Gardien de la Forêt', 'Le Contremaître', 'Le Roi Oublié', 'Le Faucheur', 'Le Geôlier de Hautval', 'Morvaïn, le roi liche'];
+export const LEVEL_TEXTS = [
+  'Une patrouille de squelettes s’approche de la porte. Montre-leur ce que vaut Hautval.',
+  'Des éclaireurs filent sur les côtés : ne laisse pas la muraille sans défense.',
+  'Les premiers gardes à bouclier : les flèches glissent dessus.',
+  'Des brutes ferment la marche. Garde des chevaliers en première ligne.',
+  'Le Bourreau en personne vient tester tes défenses.',
+  'Des arbalétriers tirent depuis la brume. Ils ne s’approchent pas : va les chercher avec tes flèches.',
+  'Des sapeurs chargés de poudre courent vers la muraille.',
+  'Les spectres sortent du marais. Les épées les traversent.',
+  'Les nécromanciens relèvent les morts aussi vite que tu les abats.',
+  'La Dame des Marais en personne. Dans sa brume, on ne lit plus les portes.',
+  'Le col est étroit : les vagues arrivent plus serrées que jamais.',
+  'L’élite de Morvaïn : plus rapide, plus résistante.',
+  'Toutes les engeances du roi liche marchent ensemble.',
+  'La nuit tombe sur le col. Les morts ne dorment pas.',
+  'Le Bourreau revient, plus fort. Hautval tient, ou tombe.',
+];
+export const LEVEL_COUNT = LEVEL_TEXTS.length;
+export const regionOf = (n) => Math.floor((n - 1) / 5);
+
+// Ennemis disponibles selon le niveau (ils apparaissent dans cet ordre).
+const UNLOCKS = [
+  [1, 'squelette'], [2, 'eclaireur'], [3, 'garde'], [4, 'brute'], [6, 'arbaletrier'], [7, 'sapeur'], [8, 'spectre'], [9, 'necromancien'],
+];
+const BOSS_LEVELS = { 5: 'bourreau', 10: 'dame', 15: 'bourreau' };
 
 // Générateur de nombres pseudo-aléatoires reproductible : un niveau est toujours le même.
-function seeded(seed) {
+export function seeded(seed) {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -89,95 +160,87 @@ function seeded(seed) {
   };
 }
 
-// Effet d'une porte sur une armée de `count` soldats.
-export function applyGate(gate, count) {
-  if (gate.op === 'mul') return count * gate.value;
-  return Math.max(0, count + gate.value);
+const between = (rand, low, high) => low + Math.floor(rand() * (high - low + 1));
+
+// Pression des vagues selon le niveau : les deux premiers niveaux servent d'apprentissage, puis
+// l'ennemi arrive en force ; plus tard, c'est surtout sa résistance (hpScale) qui grandit.
+const pressure = (n) => (n <= 2 ? 1 : 1.5 - 0.035 * (n - 3));
+
+// Résistance des ennemis au niveau n.
+export const hpScale = (n) => (1 + 0.13 * (n - 1)) * DIFFICULTY.hp;
+
+// Fabrique le niveau n : ses vagues (groupes d'ennemis qui arrivent chacun par une voie) et
+// les portes qui descendent avant chaque vague. retries : défaites déjà subies ici (chacune
+// affaiblit l'ennemi de 10 %, jusqu'à −30 %).
+export function makeLevel(n, retries = 0) {
+  const rand = seeded(n * 7919 + 101);
+  const relief = Math.max(0.7, 1 - 0.1 * retries);
+  const kinds = UNLOCKS.filter(([from]) => from <= n).map(([, kind]) => kind);
+  const newest = UNLOCKS.filter(([from]) => from === n).map(([, kind]) => kind);
+  const waveCount = 3 + Math.floor(n / 4);
+  const boss = BOSS_LEVELS[n] ?? null;
+  // Taille d'armée qu'on s'attend à avoir à ce niveau, pour régler les portes.
+  const expected = 14 + 8 * n + 0.6 * n * n;
+
+  const waves = [];
+  for (let w = 0; w < waveCount; w++) {
+    let budget = (14 + 5 * n) * (1 + 0.22 * w) * pressure(n) * DIFFICULTY.waves * relief;
+    const groups = [];
+    let time = 0;
+    while (budget > 0.5) {
+      // Le dernier ennemi découvert est très présent à son niveau de découverte.
+      const kind = newest.length && rand() < 0.45 ? newest[0] : kinds[Math.floor(rand() * kinds.length)];
+      const def = ENEMIES[kind];
+      const count = Math.max(1, Math.min(Math.round(budget / def.cost), def.cost >= 4 ? between(rand, 1, 3) : def.cost >= 2.5 ? between(rand, 1, 4) : between(rand, 3, 9)));
+      groups.push({ kind, count, lane: [-2.8, 0, 2.8][Math.floor(rand() * 3)], at: time, gap: def.speed > 2.5 ? 0.25 : 0.45 });
+      budget -= count * def.cost;
+      // Les groupes se chevauchent : plusieurs voies sont attaquées en même temps.
+      time += 1.2 + rand() * 2.2 + count * 0.15;
+    }
+    if (boss && w === waveCount - 1) groups.push({ kind: boss, count: 1, lane: 0, at: time * 0.5, gap: 0, boss: true });
+    waves.push({ groups, gates: makeGates(rand, n, w, expected) });
+  }
+  const region = REGIONS[regionOf(n)];
+  return { n, waves, boss, retries, relief, region: region.name, text: LEVEL_TEXTS[n - 1] ?? '', newest };
 }
 
-// Améliorations qu'un joueur a pu acheter, en moyenne, en arrivant au niveau n. Le générateur
-// s'en sert pour tailler les ennemis (et l'outil de réglage pour ses joueurs simulés).
-export const typicalUpgrades = (n) => ({ recrues: Math.floor((n - 1) / 2), archers: Math.floor((n - 1) / 3), fleches: Math.floor((n - 1) / 4), tresor: Math.floor((n - 1) / 4) });
-
-// Fabrique le niveau `n` : une suite d'épreuves le long de la route, puis la horde finale et
-// son chef. Chaque élément a une position z (la route va de 0 vers -length).
-//
-// Pour régler la difficulté, le générateur suit l'armée d'un joueur ordinaire (army) : il
-// choisit la bonne porte trois fois sur quatre, tire sur les portes avec les améliorations
-// habituelles à ce niveau, et traverse les troupes. Les ennemis sont taillés d'après elle :
-// la horde finale en coûte une part qui grandit avec le niveau.
-// retries : défaites déjà subies à ce niveau. Chacune affaiblit l'ennemi (la bataille perdue lui a
-// coûté des troupes) : on ne reste jamais bloqué sur un niveau.
-export function makeLevel(n, retries = 0) {
-  const relief = Math.max(0.6, 0.88 ** retries);
-  const ramp = Math.min(1, (n - 1) / 6);
-  const hard = (factor) => 1 + (factor - 1) * ramp;
-  const rand = seeded(n * 7919 + 13);
-  const pick = (list) => list[Math.floor(rand() * list.length)];
-  const between = (low, high) => low + Math.floor(rand() * (high - low + 1));
-  const length = Math.min(330, 175 + n * 11);
-  const items = [];
-  const usual = typicalUpgrades(n);
-  let army = upgradeValue('recrues', usual.recrues) + 1;
-  // Ce que les flèches ajoutent, à peu près, à une porte « + » le temps qu'on s'en approche :
-  // la moitié des flèches de quelques secondes de tir, chacune valant la force des flèches.
-  const arrowGain = (count) =>
-    Math.min(ARROWS.maxRate, ARROWS.rate + ARROWS.perSoldier * count) * upgradeValue('archers', usual.archers) * (ARROWS.range / ARMY.speed) * 0.22 * upgradeValue('fleches', usual.fleches);
-  let z = -22;
-  let multipliers = 0;
-  let index = 0;
-  // Au-delà de cette taille, plus de porte « × » : l'armée grossit encore, mais moins vite.
-  const cap = 60 + n * 30;
-
-  // La route alterne deux rangées de portes et une épreuve : une troupe de squelettes, et une
-  // fois sur deux (à partir du niveau 2) un piège à la place.
-  while (z > -(length - 44)) {
-    const trial = Math.floor(index / 3);
-    const kind = index % 3 !== 2 ? 'gates' : n >= 2 && trial % 2 === 1 && rand() < 0.7 ? 'trap' : 'squad';
-    if (kind === 'gates') {
-      // Une bonne porte et une moins bonne, placées au hasard à gauche ou à droite.
-      const add = between(5, 9) + Math.round(n * 1.5 + army * 0.15);
-      const canMultiply = multipliers < 1 + Math.floor(n / 5) && army < cap && index > 0;
-      const good = canMultiply && rand() < 0.35 ? { op: 'mul', value: 2 } : { op: 'add', value: add };
-      if (good.op === 'mul') multipliers += 1;
-      const badRoll = rand();
-      const bad =
-        badRoll < 0.5
-          ? { op: 'add', value: -Math.max(3, Math.round(army * (0.25 + 0.01 * n))) }
-          : badRoll < 0.8
-            ? { op: 'add', value: Math.max(1, Math.round(add * 0.3)) }
-            : { op: 'add', value: -between(3, 6) - n };
-      const [left, right] = rand() < 0.5 ? [good, bad] : [bad, good];
-      items.push({ kind: 'gates', z, gates: [left, right] });
-      const gained = (gate) => applyGate(gate, army) + (gate.op === 'add' ? arrowGain(army) : 0);
-      const results = [gained(left), gained(right)];
-      army = Math.max(1, 0.75 * Math.max(...results) + 0.25 * Math.min(...results));
-    } else if (kind === 'squad') {
-      // Troupe de squelettes : sur toute la largeur (il faut la traverser) ou sur un côté.
-      const wide = n < 3 || rand() < 0.7;
-      const brutes = n >= 2 ? Math.min(0.3, 0.035 * n) : 0;
-      const cost = Math.max(4, Math.round(army * (0.18 + 0.012 * Math.min(n, 15)) * relief * hard(DIFFICULTY.squads)));
-      const count = Math.max(4, Math.round(cost / (1 + (UNITS.brute.hp - 1) * brutes)));
-      const brute = Math.round(count * brutes);
-      items.push({ kind: 'squad', z, wide, side: pick([-1, 1]), count, brute });
-      if (wide) army = Math.max(1, army - cost);
-    } else {
-      // Piège sur un côté de la route : des piques, ou des tonneaux qui dévalent.
-      items.push({ kind: 'trap', z, trap: rand() < 0.5 ? 'piques' : 'tonneaux', side: pick([-1, 1]) });
-    }
-    index += 1;
-    z -= 16 + rand() * 6;
+// Rangées de portes qui précèdent une vague. Chaque rangée a deux portes : souvent une bonne
+// et une moins bonne, mais pas toujours celle qu'on croit.
+function makeGates(rand, n, w, expected) {
+  const rows = [];
+  const count = n === 1 && w === 0 ? 2 : 2 + (rand() < 0.4 ? 1 : 0);
+  const unitFor = () => {
+    const roll = rand();
+    return roll < 0.42 ? 'chevalier' : roll < 0.84 ? 'archer' : 'mage';
+  };
+  for (let r = 0; r < count; r++) {
+    const size = Math.max(3, Math.round(expected * (0.12 + 0.03 * rand())));
+    const options = [
+      () => ({ op: 'add', unit: unitFor(), value: size + between(rand, -2, 4) }),
+      () => ({ op: 'add', unit: unitFor(), value: Math.round(size * 1.6), armored: true }),
+      () => ({ op: 'mul', value: n >= 8 && rand() < 0.25 ? 3 : 2 }),
+      () => ({ op: 'add', value: -Math.round(size * (0.8 + 0.4 * rand())) }),
+      () => ({ op: 'div', value: 2 }),
+      () => ({ op: 'gamble' }),
+      () => ({ op: 'swap', from: 'chevalier', to: 'archer' }),
+      () => ({ op: 'swap', from: 'archer', to: 'chevalier' }),
+      () => ({ op: 'sacrifice' }),
+      () => ({ op: 'pact' }),
+    ];
+    // Les portes piégées arrivent peu à peu au fil des niveaux.
+    const allowed = [0, 0, 0, 1, 3];
+    if (n >= 2) allowed.push(2, 3);
+    if (n >= 3) allowed.push(4, 6, 7);
+    if (n >= 4) allowed.push(5, 8);
+    if (n >= 6) allowed.push(9, 1);
+    const pickOne = () => options[allowed[Math.floor(rand() * allowed.length)]]();
+    const left = pickOne();
+    let right = pickOne();
+    // Jamais deux portes identiques, et au début jamais deux portes qui ne font que nuire.
+    const harmful = (g) => (g.op === 'add' && g.value < 0) || g.op === 'div';
+    if (n <= 3 && harmful(left) && harmful(right)) right = options[0]();
+    if (JSON.stringify(left) === JSON.stringify(right)) right = options[0]();
+    rows.push({ gates: [left, right], offset: 8 * r });
   }
-
-  // Horde finale et son chef : ils coûtent une part de l'armée du joueur ordinaire, de plus en
-  // plus grande avec le niveau (jusqu'à toute son armée : il faut alors jouer mieux que lui).
-  const budget = army * Math.min(0.88, 0.5 + 0.03 * n) * relief * hard(DIFFICULTY.horde);
-  const bossHp = Math.max(6, Math.round(budget * 0.15));
-  const brutes = Math.min(0.25, 0.025 * n);
-  const hordeCost = Math.max(4, budget - bossHp);
-  const hordeCount = Math.max(4, Math.round(hordeCost / (1 + (UNITS.brute.hp - 1) * brutes)));
-  const end = -length;
-  items.push({ kind: 'horde', z: end + 26, count: hordeCount, brute: Math.round(hordeCount * brutes) });
-  items.push({ kind: 'boss', z: end + 9, hp: bossHp, unit: n % 5 === 0 ? 'liche' : 'seigneur', name: BOSSES[(n - 1) % BOSSES.length] });
-  return { n, length, items, army: Math.round(army), retries, ...region(n) };
+  return rows;
 }
