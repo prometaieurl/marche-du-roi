@@ -3,13 +3,16 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { UNITS } from './config.js';
+import { SOLDIERS, CAPTAIN, ENEMIES, BOSSES } from './config.js';
+
+// Tous les personnages du jeu : le capitaine, les soldats, les ennemis et les chefs.
+const UNITS = { capitaine: CAPTAIN, ...SOLDIERS, ...Object.fromEntries([...Object.entries(ENEMIES), ...Object.entries(BOSSES)].map(([id, def]) => [id, { pack: 'skeletons', ...def }])) };
 
 const BASE = `${import.meta.env.BASE_URL}models/`;
 const loader = new GLTFLoader();
 
 export const models = {}; // nom -> objet 3D à cloner (décor, armes)
-export const characters = {}; // type de personnage (config.js, UNITS) -> { scene, clips }
+export const characters = {}; // type de personnage (capitaine, soldat, ennemi) -> { scene, clips, material }
 
 // Chaque pack n'utilise qu'une image de texture, sauf les héros (une image par personnage).
 // Le jeu la charge une fois et tous les modèles qui s'en servent partagent le même matériau.
@@ -19,6 +22,7 @@ const TEXTURES = {
   skeletons: 'skeletons/skeleton_texture.png',
   'heroes:Knight': 'heroes/knight_texture.png',
   'heroes:Rogue_Hooded': 'heroes/rogue_texture.png',
+  'heroes:Mage': 'heroes/mage_texture.png',
 };
 const materials = {};
 export const packMaterial = (name) => materials[name];
@@ -96,7 +100,8 @@ function rigidToSkinned(mesh, toBone, boneIndex, skeleton, like) {
 
 // Un personnage KayKit est fait d'une dizaine de morceaux : on les fusionne en un corps (et
 // une paire d'yeux), bien moins coûteux à dessiner.
-function bakeCharacter(gltf, { gear = {}, tint, hide = [], material }) {
+// opacity : transparence du corps (les spectres).
+function bakeCharacter(gltf, { gear = {}, tint, opacity = 1, hide = [], material }) {
   const root = cloneSkinned(gltf.scene);
   for (const name of hide) root.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name))?.removeFromParent();
   root.updateMatrixWorld(true);
@@ -150,11 +155,14 @@ function bakeCharacter(gltf, { gear = {}, tint, hide = [], material }) {
     for (const geometry of geometries) geometry.dispose();
   };
   let bodyMaterial = materials[material];
-  if (tint !== undefined) {
+  if (tint !== undefined || opacity < 1) {
     bodyMaterial = materials[material].clone();
-    bodyMaterial.color.set(tint);
+    if (tint !== undefined) bodyMaterial.color.set(tint);
+    bodyMaterial.transparent = opacity < 1;
+    bodyMaterial.opacity = opacity;
+    bodyMaterial.depthWrite = opacity === 1;
   }
-  addSkinned(body, bodyMaterial, true);
+  addSkinned(body, bodyMaterial, opacity === 1);
   addSkinned(eyes, eyeMaterial, false);
   return { scene: root, clips: Object.fromEntries(gltf.animations.map((clip) => [clip.name, clip])), material: bodyMaterial };
 }

@@ -1,30 +1,26 @@
-// Le décor d'un niveau : la chaussée de pierre, ses murets, la vallée boisée de chaque côté,
-// le château du roi au départ et la forteresse ennemie à l'arrivée.
-//
-// Pour qu'un téléphone n'ait pas à dessiner toute la route d'un coup, le décor est découpé en
-// tronçons : chaque tronçon est fusionné en un seul objet, et ceux qui sortent du champ de la
-// caméra ne sont pas dessinés.
+// Le champ de bataille : la route qui descend de l'horizon vers Hautval, ses murets, la vallée
+// boisée de chaque côté, et en bas la grande muraille du château, qu'il faut défendre.
+// Le décor est fusionné en quelques gros objets, bien moins coûteux à dessiner.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ROAD } from './config.js';
+import { FIELD } from './config.js';
 import { models, packMaterial } from './assets.js';
 
 // Modèles du pack médiéval dont le décor a besoin (chargés au lancement du jeu).
 export const DECOR_MODELS = [
   'wall_straight', 'building_castle_blue', 'building_tower_A_blue', 'building_tower_B_blue', 'building_tower_base_blue',
-  'building_destroyed', 'building_home_A_blue', 'building_home_B_blue', 'building_windmill_blue', 'building_tavern_blue',
-  'building_church_blue', 'building_market_blue', 'building_well_blue', 'tent', 'flag_blue', 'flag_red', 'barrel',
-  'crate_A_big', 'sack', 'weaponrack', 'resource_lumber', 'fence_wood_straight', 'tree_single_A', 'tree_single_B',
-  'trees_A_large', 'trees_A_medium', 'trees_A_small', 'trees_B_large', 'trees_B_medium', 'trees_B_small',
-  'hills_A_trees', 'hills_B_trees', 'hills_C_trees', 'mountain_A_grass_trees', 'mountain_B_grass_trees',
+  'building_destroyed', 'building_home_A_blue', 'building_home_B_blue', 'building_windmill_blue', 'building_church_blue',
+  'tent', 'flag_blue', 'flag_red', 'barrel', 'crate_A_big', 'weaponrack', 'resource_lumber', 'fence_wood_straight',
+  'tree_single_A', 'tree_single_B', 'trees_A_large', 'trees_A_medium', 'trees_A_small', 'trees_B_large', 'trees_B_medium',
+  'trees_B_small', 'hills_A_trees', 'hills_B_trees', 'hills_C_trees', 'mountain_A_grass_trees', 'mountain_B_grass_trees',
   'mountain_C_grass_trees', 'rock_single_A', 'rock_single_B', 'rock_single_C', 'rock_single_E', 'projectile_catapult',
 ];
 
-const CHUNK = 30; // longueur d'un tronçon de décor
+const H = FIELD.half;
 const VALLEY = -1.4; // hauteur de la vallée, sous la chaussée
-const H = ROAD.half;
+const WALL_SCALE = 0.72; // taille des murets qui bordent la route
 
-// Géométrie d'un modèle, toutes pièces réunies, prête à être copiée dans un tronçon.
+// Géométrie d'un modèle, toutes pièces réunies, prête à être copiée dans le décor.
 const shapes = new Map();
 function shapeOf(name) {
   if (shapes.has(name)) return shapes.get(name);
@@ -35,7 +31,6 @@ function shapeOf(name) {
     if (!node.isMesh) return;
     const part = node.geometry.clone().applyMatrix4(node.matrixWorld);
     for (const attribute of Object.keys(part.attributes)) if (!['position', 'normal', 'uv'].includes(attribute)) part.deleteAttribute(attribute);
-    // Toutes les pièces doivent avoir une liste de triangles pour pouvoir être fusionnées.
     if (!part.index) part.setIndex([...Array(part.attributes.position.count).keys()]);
     parts.push(part);
   });
@@ -44,7 +39,13 @@ function shapeOf(name) {
   return merged;
 }
 
-// Générateur reproductible : le décor d'un niveau est toujours le même.
+// Ajoute un modèle à une liste de pièces : position, rotation (degrés), taille.
+function stamp(list, name, x, y, z, angle = 0, scale = 1) {
+  const geometry = shapeOf(name).clone();
+  geometry.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(angle)), new THREE.Vector3(scale, scale, scale)));
+  list.push(geometry);
+}
+
 function seeded(seed) {
   let a = seed >>> 0;
   return () => {
@@ -70,7 +71,6 @@ function canvasTexture(size, paint, repeat = [1, 1]) {
   return texture;
 }
 
-// Pavés de la chaussée : des pierres arrondies, de teintes un peu différentes.
 function cobbles(ctx, size) {
   const random = seeded(7);
   ctx.fillStyle = '#6f6556';
@@ -93,16 +93,13 @@ function cobbles(ctx, size) {
   }
 }
 
-// Herbe de la vallée : un vert nuancé, semé de touffes plus sombres et de fleurs.
 function grass(ctx, size) {
   const random = seeded(11);
   ctx.fillStyle = '#5d8a3a';
   ctx.fillRect(0, 0, size, size);
   for (let i = 0; i < 900; i++) {
-    const x = random() * size;
-    const y = random() * size;
     ctx.fillStyle = random() < 0.5 ? 'rgba(40, 80, 25, 0.35)' : 'rgba(150, 190, 80, 0.3)';
-    ctx.fillRect(x, y, 2 + random() * 5, 2 + random() * 3);
+    ctx.fillRect(random() * size, random() * size, 2 + random() * 5, 2 + random() * 3);
   }
   for (let i = 0; i < 40; i++) {
     ctx.fillStyle = ['#f3e6a0', '#f2f2f2', '#d9a4e8'][i % 3];
@@ -112,7 +109,6 @@ function grass(ctx, size) {
   }
 }
 
-// Pierres de taille du flanc de la chaussée.
 function blocks(ctx, size) {
   ctx.fillStyle = '#5b544a';
   ctx.fillRect(0, 0, size, size);
@@ -128,123 +124,108 @@ function blocks(ctx, size) {
 
 // ---------- Construction ----------
 
-// Ajoute un modèle à un tronçon : position, rotation (degrés), taille, et teinte éventuelle.
-function stamp(list, name, x, y, z, angle = 0, scale = 1) {
-  const geometry = shapeOf(name).clone();
-  geometry.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(angle)), new THREE.Vector3(scale, scale, scale)));
-  list.push(geometry);
-}
-
-// level : le niveau (makeLevel). Renvoie { group, dispose }.
-export function buildWorld(scene, level) {
+// Renvoie { group, rampart (la muraille, qu'on fait rougir quand elle est frappée), dispose }.
+export function buildWorld(scene) {
   const group = new THREE.Group();
   scene.add(group);
-  const random = seeded(level.n * 131 + 5);
+  const random = seeded(29);
   const material = packMaterial('medieval');
-  const start = 24; // le décor commence derrière le château du roi
-  const finish = -level.length - 40; // et finit derrière la forteresse ennemie
+  const far = FIELD.spawn - 40;
+  const near = FIELD.wall + 14;
+  const length = near - far;
+  const middle = (near + far) / 2;
 
-  // Chaussée : la surface pavée, puis ses deux flancs de pierre qui descendent vers la vallée.
-  const roadLength = start - finish;
+  // Chaussée pavée et ses deux flancs de pierre.
   const road = new THREE.Mesh(
-    new THREE.PlaneGeometry(H * 2 + 0.7, roadLength).rotateX(-Math.PI / 2),
-    new THREE.MeshLambertMaterial({ map: canvasTexture(512, cobbles, [2.2, roadLength / 3.6]) }),
+    new THREE.PlaneGeometry(H * 2 + 0.7, length).rotateX(-Math.PI / 2),
+    new THREE.MeshLambertMaterial({ map: canvasTexture(512, cobbles, [2.5, length / 3.6]) }),
   );
-  road.position.set(0, 0, (start + finish) / 2);
+  road.position.set(0, 0, middle);
   road.receiveShadow = true;
   group.add(road);
-  const sideMaterial = new THREE.MeshLambertMaterial({ map: canvasTexture(256, blocks, [roadLength / 2.4, 1]) });
+  const sideMaterial = new THREE.MeshLambertMaterial({ map: canvasTexture(256, blocks, [length / 2.4, 1]) });
   for (const side of [-1, 1]) {
-    const flank = new THREE.Mesh(new THREE.PlaneGeometry(roadLength, -VALLEY + 0.05), sideMaterial);
-    flank.rotation.y = side * Math.PI / 2;
-    flank.position.set(side * (H + 0.35), VALLEY / 2, (start + finish) / 2);
+    const flank = new THREE.Mesh(new THREE.PlaneGeometry(length, -VALLEY + 0.05), sideMaterial);
+    flank.rotation.y = (side * Math.PI) / 2;
+    flank.position.set(side * (H + 0.35), VALLEY / 2, middle);
     group.add(flank);
   }
-
-  // Vallée : une grande prairie, plus bas que la route.
   const valley = new THREE.Mesh(
-    new THREE.PlaneGeometry(220, roadLength + 160).rotateX(-Math.PI / 2),
-    new THREE.MeshLambertMaterial({ map: canvasTexture(256, grass, [40, (roadLength + 160) / 5.5]) }),
+    new THREE.PlaneGeometry(220, length + 160).rotateX(-Math.PI / 2),
+    new THREE.MeshLambertMaterial({ map: canvasTexture(256, grass, [40, (length + 160) / 5.5]) }),
   );
-  valley.position.set(0, VALLEY, (start + finish) / 2);
+  valley.position.set(0, VALLEY, middle);
   valley.receiveShadow = true;
   group.add(valley);
 
-  // Tronçons de décor : murets, forêts, collines, montagnes.
-  const TREES = ['trees_A_large', 'trees_A_medium', 'trees_A_small', 'trees_B_large', 'trees_B_medium', 'trees_B_small', 'tree_single_A', 'tree_single_B'];
-  const FAR = ['hills_A_trees', 'hills_B_trees', 'hills_C_trees', 'mountain_A_grass_trees', 'mountain_B_grass_trees', 'mountain_C_grass_trees'];
-  const wallStep = 2 * ROAD.wallScale;
-  for (let top = start; top > finish; top -= CHUNK) {
-    const parts = [];
-    const bottom = Math.max(finish, top - CHUNK);
-    // Murets des deux côtés, avec une bannière bleue de loin en loin.
-    for (let z = top - wallStep / 2; z > bottom; z -= wallStep) {
-      for (const side of [-1, 1]) stamp(parts, 'wall_straight', side * (H + 0.2), 0, z, 90, ROAD.wallScale);
-    }
-    for (let z = top - 6; z > bottom; z -= 15) {
-      for (const side of [-1, 1]) stamp(parts, z < -level.length + 30 ? 'flag_red' : 'flag_blue', side * (H + 0.2), 0.78, z, side > 0 ? 180 : 0, 3.2);
-    }
-    // Forêt au pied de la chaussée, puis collines et montagnes au loin.
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < 16; i++) {
-        const x = side * (H + 2.2 + random() ** 1.6 * 22);
-        stamp(parts, TREES[Math.floor(random() * TREES.length)], x, VALLEY, top - random() * (top - bottom), random() * 360, 1.6 + random() * 1.4);
-      }
-      for (let i = 0; i < 5; i++) stamp(parts, `rock_single_${'ABCE'[Math.floor(random() * 4)]}`, side * (H + 1.2 + random() * 8), VALLEY, top - random() * (top - bottom), random() * 360, 2 + random() * 2);
-      for (let i = 0; i < 2; i++) {
-        const far = random() < 0.5;
-        stamp(parts, FAR[Math.floor(random() * FAR.length)], side * (far ? 34 + random() * 30 : 22 + random() * 10), VALLEY, top - random() * (top - bottom), random() * 360, far ? 9 + random() * 8 : 4 + random() * 3);
-      }
-    }
-    // Hameau au bord de la route, de temps en temps : ses habitants rejoignent l'armée.
-    if (random() < 0.45 && top < start - 10 && bottom > -level.length + 40) {
-      const side = random() < 0.5 ? -1 : 1;
-      const z = top - CHUNK / 2;
-      stamp(parts, ['building_home_A_blue', 'building_home_B_blue', 'building_tavern_blue'][Math.floor(random() * 3)], side * (H + 3.2), VALLEY, z, side > 0 ? -90 : 90, 2.2);
-      stamp(parts, 'building_home_A_blue', side * (H + 5.6), VALLEY, z - 3, side > 0 ? -60 : 120, 2);
-      stamp(parts, 'building_well_blue', side * (H + 3.4), VALLEY, z + 3.4, 0, 1.8);
-      stamp(parts, 'fence_wood_straight', side * (H + 2), VALLEY, z - 5, 0, 1.6);
-    }
-    if (parts.length === 0) continue;
-    const chunk = new THREE.Mesh(mergeGeometries(parts), material);
-    chunk.castShadow = true;
-    chunk.receiveShadow = true;
-    group.add(chunk);
-    for (const part of parts) part.dispose();
+  // Murets le long de la route, forêts et montagnes dans la vallée.
+  const parts = [];
+  const step = 2 * WALL_SCALE;
+  for (let z = FIELD.wall - 0.2; z > far; z -= step) {
+    for (const side of [-1, 1]) stamp(parts, 'wall_straight', side * (H + 0.2), 0, z, 90, WALL_SCALE);
   }
+  for (let z = FIELD.wall - 4; z > far; z -= 13) {
+    for (const side of [-1, 1]) stamp(parts, z > -20 ? 'flag_blue' : 'flag_red', side * (H + 0.2), 0.78, z, side > 0 ? 180 : 0, 3.2);
+  }
+  const TREES = ['trees_A_large', 'trees_A_medium', 'trees_A_small', 'trees_B_large', 'trees_B_medium', 'trees_B_small', 'tree_single_A', 'tree_single_B'];
+  const HILLS = ['hills_A_trees', 'hills_B_trees', 'hills_C_trees', 'mountain_A_grass_trees', 'mountain_B_grass_trees', 'mountain_C_grass_trees'];
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 70; i++) {
+      stamp(parts, TREES[Math.floor(random() * TREES.length)], side * (H + 2.4 + random() ** 1.5 * 20), VALLEY, near - random() * length, random() * 360, 1.6 + random() * 1.4);
+    }
+    for (let i = 0; i < 16; i++) stamp(parts, `rock_single_${'ABCE'[Math.floor(random() * 4)]}`, side * (H + 1.2 + random() * 8), VALLEY, near - random() * length, random() * 360, 2 + random() * 2);
+    for (let i = 0; i < 7; i++) {
+      const distant = random() < 0.5;
+      stamp(parts, HILLS[Math.floor(random() * HILLS.length)], side * (distant ? 34 + random() * 30 : 22 + random() * 10), VALLEY, near - random() * length, random() * 360, distant ? 9 + random() * 8 : 4 + random() * 3);
+    }
+  }
+  // Au loin, les ruines et la forteresse d'où sortent les morts.
+  stamp(parts, 'building_destroyed', -8, VALLEY, FIELD.spawn - 6, 40, 2.6);
+  stamp(parts, 'building_destroyed', 9, VALLEY, FIELD.spawn - 10, -30, 2.6);
+  stamp(parts, 'building_destroyed', -11, VALLEY, FIELD.spawn + 6, 10, 2.2);
+  const scenery = new THREE.Mesh(mergeGeometries(parts), material);
+  scenery.castShadow = scenery.receiveShadow = true;
+  group.add(scenery);
+  for (const part of parts) part.dispose();
 
-  // Château du roi, derrière le point de départ, et son village.
+  const fortress = [];
+  stamp(fortress, 'building_castle_blue', 0, VALLEY, FIELD.spawn - 22, 0, 4.2);
+  stamp(fortress, 'building_tower_A_blue', -7, VALLEY, FIELD.spawn - 17, 0, 3);
+  stamp(fortress, 'building_tower_A_blue', 7, VALLEY, FIELD.spawn - 17, 0, 3);
+  const dark = material.clone();
+  dark.color.set(0x7d7896);
+  const fortressMesh = new THREE.Mesh(mergeGeometries(fortress), dark);
+  group.add(fortressMesh);
+  for (const part of fortress) part.dispose();
+
+  // La muraille de Hautval, en travers de la route, et le château derrière elle.
+  const rampartParts = [];
+  for (let x = -H - 1.4; x <= H + 1.5; x += 1.44) stamp(rampartParts, 'wall_straight', x, 0, FIELD.wall + 0.45, 0, 1.05);
+  stamp(rampartParts, 'building_tower_B_blue', -H - 2.4, 0, FIELD.wall + 0.8, 0, 1.25);
+  stamp(rampartParts, 'building_tower_B_blue', H + 2.4, 0, FIELD.wall + 0.8, 0, 1.25);
+  const rampartMaterial = material.clone();
+  const rampart = new THREE.Mesh(mergeGeometries(rampartParts), rampartMaterial);
+  rampart.castShadow = rampart.receiveShadow = true;
+  group.add(rampart);
+  for (const part of rampartParts) part.dispose();
+
+  // Les faubourgs de Hautval, de part et d'autre de la route (le château lui-même est derrière
+  // la caméra).
   const home = [];
-  stamp(home, 'building_castle_blue', 0, VALLEY, 16, 180, 3.4);
-  stamp(home, 'building_tower_B_blue', -6.5, VALLEY, 14, 0, 2.6);
-  stamp(home, 'building_tower_B_blue', 6.5, VALLEY, 14, 0, 2.6);
-  stamp(home, 'building_windmill_blue', -11, VALLEY, 9, 30, 2.6);
-  stamp(home, 'building_church_blue', 11, VALLEY, 9, -20, 2.4);
-  stamp(home, 'building_market_blue', -9, VALLEY, 2, 90, 2.2);
-  stamp(home, 'tent', 7.5, VALLEY, 2, 0, 2.4);
-  stamp(home, 'weaponrack', 6.4, VALLEY, 0.6, 30, 3);
+  stamp(home, 'building_church_blue', -11, VALLEY, FIELD.wall + 2, 20, 2.4);
+  stamp(home, 'building_windmill_blue', 11.5, VALLEY, FIELD.wall + 2, -30, 2.4);
+  stamp(home, 'building_home_A_blue', -9.5, VALLEY, FIELD.wall - 3, 90, 2);
+  stamp(home, 'building_home_B_blue', 10, VALLEY, FIELD.wall - 3.5, -90, 2);
+  stamp(home, 'tent', 7.5, VALLEY, FIELD.wall - 7, 0, 2.2);
+  stamp(home, 'tent', -7.5, VALLEY, FIELD.wall - 8, 30, 2);
   const homeMesh = new THREE.Mesh(mergeGeometries(home), material);
   homeMesh.castShadow = homeMesh.receiveShadow = true;
   group.add(homeMesh);
-
-  // Forteresse ennemie à l'arrivée : la même pierre, assombrie, et des ruines autour.
-  const end = -level.length;
-  const fortress = [];
-  stamp(fortress, 'building_castle_blue', 0, VALLEY, end - 12, 0, 3.6);
-  stamp(fortress, 'building_tower_A_blue', -6, VALLEY, end - 8, 0, 2.8);
-  stamp(fortress, 'building_tower_A_blue', 6, VALLEY, end - 8, 0, 2.8);
-  stamp(fortress, 'building_destroyed', -9, VALLEY, end - 2, 40, 2.4);
-  stamp(fortress, 'building_destroyed', 9.5, VALLEY, end - 3, -30, 2.4);
-  stamp(fortress, 'building_destroyed', -10, VALLEY, end + 8, 10, 2);
-  const darkMaterial = material.clone();
-  darkMaterial.color.set(0x8c86a6);
-  const fortressMesh = new THREE.Mesh(mergeGeometries(fortress), darkMaterial);
-  fortressMesh.castShadow = fortressMesh.receiveShadow = true;
-  group.add(fortressMesh);
-  for (const part of [...home, ...fortress]) part.dispose();
+  for (const part of home) part.dispose();
 
   return {
     group,
+    rampart,
     dispose() {
       scene.remove(group);
       group.traverse((node) => {

@@ -1,66 +1,112 @@
-// Outil de réglage, chargé uniquement en développement. Un pilote automatique joue des niveaux
-// en accéléré pour mesurer la difficulté après un changement dans config.js.
-// Dans la console du navigateur :  __sim.report(1, 10)   (niveaux 1 à 10)
-import { ROAD, UPGRADES, DIFFICULTY, applyGate, typicalUpgrades } from './config.js';
+// Outil de réglage, chargé uniquement en développement. Un pilote automatique défend des
+// niveaux en accéléré pour mesurer la difficulté après un changement dans config.js.
+// Dans la console du navigateur :  __sim.report(1, 15)
+import { FIELD, DIFFICULTY } from './config.js';
 
-const H = ROAD.half;
+const H = FIELD.half;
+
+// Bâtiments qu'un joueur a pu améliorer, en moyenne, en arrivant au niveau n.
+export const typicalBuildings = (n) => ({
+  caserne: Math.floor(n * 0.7),
+  archerie: Math.floor(n * 0.7),
+  mages: n >= 4 ? Math.floor((n - 2) * 0.4) : 0,
+  forge: Math.floor(n * 0.4),
+  muraille: Math.floor(n * 0.5),
+  grimoire: Math.floor(n * 0.3),
+});
 
 export function installSimulator(api) {
-  // skill : 'debutant' (se trompe souvent de porte, ne contourne rien), 'moyen', 'expert'.
-  const GOOD = { debutant: 0.6, moyen: 0.85, expert: 1 };
+  // Ce qu'une porte rapporte, en soldats, à une armée de `total` soldats (estimation).
+  function worth(gate, total) {
+    switch (gate.op) {
+      case 'add':
+        return gate.value;
+      case 'mul':
+        return total * (gate.value - 1);
+      case 'div':
+        return -total / 2;
+      case 'gamble':
+        return total * 0.35;
+      case 'sacrifice':
+        return -total * 0.25 + 8;
+      case 'pact':
+        return 4;
+      default:
+        return 1;
+    }
+  }
 
+  // skill : 'debutant' (se place mal, choisit les portes un peu au hasard), 'moyen', 'expert'.
   function pilot(skill) {
+    const accuracy = { debutant: 0.6, moyen: 0.85, expert: 1 }[skill];
+    const choices = new Map();
     return () => {
-      const { game } = api;
-      const run = api.level;
-      const row = run.rows.find((r) => !r.passed && r.item.z < game.z);
-      const trap = run.traps.find((t) => t.item.z < game.z + 2.5 && t.item.z > game.z - 16);
-      const squad = run.squads.find((s) => !s.cleared && s.item.kind === 'squad' && !s.item.wide && s.front !== undefined && game.z - s.front < 16);
-      // Un piège ou une troupe qu'on peut contourner, avant la prochaine porte : on l'évite.
-      if (skill !== 'debutant' && trap && (!row || trap.item.z > row.item.z)) return -trap.item.side * H * 0.55;
-      if (skill !== 'debutant' && squad && (!row || squad.front > row.item.z)) return -squad.item.side * H * 0.55;
-      if (row && game.z - row.item.z < 30) {
-        if (row.choice === undefined) {
-          const values = row.halves.map((half) => applyGate(half.gate, game.count));
-          const best = values[0] >= values[1] ? 0 : 1;
-          row.choice = Math.random() < GOOD[skill] ? best : 1 - best;
-        }
-        // L'expert revoit son choix au dernier moment, quand ses flèches ont fait monter un chiffre.
-        if (skill === 'expert' && game.z - row.item.z < 4) {
-          const values = row.halves.map((half) => applyGate(half.gate, game.count));
-          row.choice = values[0] >= values[1] ? 0 : 1;
-        }
-        return (row.choice === 0 ? -1 : 1) * H * 0.5;
+      const g = api.game;
+      if (g.phase === 'cards') {
+        api.chooseCard(Math.floor(Math.random() * 3));
+        return;
       }
-      return game.target;
+      const half = api.halfWidth();
+      const total = g.army.chevalier + g.army.archer + g.army.mage;
+      // Une rangée de portes va passer : on choisit son côté.
+      const row = api.rows.find((r) => !r.passed && r.z > -8);
+      if (row) {
+        if (!choices.has(row)) {
+          const values = row.halves.map((h) => worth(h.gate, total));
+          const best = values[0] >= values[1] ? 0 : 1;
+          choices.set(row, Math.random() < accuracy ? best : 1 - best);
+        }
+        g.target = (choices.get(row) === 0 ? -1 : 1) * Math.min(H - half, Math.max(half, H / 2));
+      } else {
+        // Sinon, on barre la route là où la menace est la plus forte (le débutant réagit moins bien).
+        let bestX = g.target;
+        let bestScore = -Infinity;
+        for (let x = -H + half; x <= H - half + 1e-6; x += 0.35) {
+          let score = 0;
+          for (const e of api.enemies) {
+            if (e.z < -30 || Math.abs(e.x - x) > half + 0.2) continue;
+            score += e.hp * (e.def.blast ? 3 : 1) * (1 + (e.z + 30) / 15);
+          }
+          if (score > bestScore) {
+            bestScore = score;
+            bestX = x;
+          }
+        }
+        if (skill !== 'debutant' || Math.random() < 0.05) g.target = bestX;
+      }
+      // Sorts : dès qu'ils sont prêts face à un groupe (le débutant y pense moins).
+      if (api.enemies.length >= 6 && (skill !== 'debutant' || Math.random() < 0.01)) {
+        for (const id of ['foudre', 'flammes', 'pluie']) if (api.spellReady(id)) api.castSpell(id);
+      }
     };
   }
 
-  function playLevel(n, skill = 'moyen', upgrades = typicalUpgrades(n)) {
+  function playLevel(n, skill = 'moyen', buildings = typicalBuildings(n)) {
     const kept = JSON.parse(JSON.stringify(api.save));
-    api.save.level = n;
-    Object.assign(api.save.upgrades, upgrades);
-    api.startLevel(false);
-    api.step(600, pilot(skill));
-    const result = { won: api.game.phase === 'won', survivors: api.game.count, kills: api.game.kills, z: Math.round(api.game.z) };
-    Object.assign(api.save, kept, { upgrades: { ...kept.upgrades } });
+    Object.assign(api.save.buildings, buildings);
+    api.save.retries = {};
+    api.startLevel(n, false);
+    api.step(900, pilot(skill));
+    const g = api.game;
+    const result = { won: g.phase === 'won', wall: Math.round((100 * Math.max(0, g.wallHp)) / g.wallMax), stars: g.phase === 'won' ? g.stars : 0, wave: g.wave + 1, army: Math.round(g.army.chevalier + g.army.archer + g.army.mage) };
+    Object.assign(api.save, kept, { buildings: { ...kept.buildings } });
     return result;
   }
 
-  // Joue `games` fois chaque niveau de `from` à `to` et résume : victoires, survivants moyens.
-  function report(from = 1, to = 10, games = 4, skill = 'moyen') {
+  // Joue `games` fois chaque niveau de `from` à `to` et résume.
+  function report(from = 1, to = 15, games = 4, skill = 'moyen') {
     const lines = [];
     for (let n = from; n <= to; n++) {
       const results = Array.from({ length: games }, () => playLevel(n, skill));
       const wins = results.filter((r) => r.won);
-      const average = wins.length ? Math.round(wins.reduce((sum, r) => sum + r.survivors, 0) / wins.length) : 0;
-      lines.push(`niveau ${n} : ${wins.length}/${games} victoires, ${average} survivants`);
+      const wall = wins.length ? Math.round(wins.reduce((s, r) => s + r.wall, 0) / wins.length) : 0;
+      const lostAt = results.filter((r) => !r.won).map((r) => r.wave);
+      lines.push(`niveau ${n} : ${wins.length}/${games} victoires, muraille ${wall} %${lostAt.length ? `, défaites aux vagues ${lostAt.join(' ')}` : ''}, armée finale ${Math.round(results.reduce((s, r) => s + r.army, 0) / games)}`);
     }
     api.showMenu();
     return lines;
   }
 
-  // DIFFICULTY se modifie ici pour essayer une valeur sans recharger la page :
-  //   __sim.DIFFICULTY.horde = 1.3  puis  __sim.report(1, 20)
-  window.__sim = { playLevel, report, typicalUpgrades, UPGRADES, DIFFICULTY };
+  // DIFFICULTY se modifie ici pour essayer une valeur sans recharger la page.
+  window.__sim = { playLevel, report, typicalBuildings, DIFFICULTY };
 }

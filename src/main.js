@@ -1,55 +1,36 @@
-// La Marche du Roi : l'armée avance seule sur la route ; le joueur la dirige du doigt pour
-// franchir les bonnes portes, éviter les pièges et écraser les troupes de squelettes.
+// Le Dernier Rempart : l'armée du roi tient la route devant la muraille de Hautval. Le joueur
+// la déplace du doigt pour barrer le passage aux morts, franchir les bonnes portes et
+// protéger la muraille, vague après vague.
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import './style.css';
-import { ROAD, ARMY, ARROWS, BATTLE, UNITS, UPGRADES, upgradeValue, upgradeCost, REWARD, STORY, makeLevel, applyGate } from './config.js';
+import { FIELD, ARMY, SOLDIERS, SOLDIER_TYPES, CAPTAIN, ENEMIES, BOSSES, WALL, GATES, SPELLS, CARDS, BUILDINGS, buildingCost, REWARD, STORY, REGIONS, LEVEL_COUNT, regionOf, makeLevel, hpScale } from './config.js';
 import { loadAssets, characters } from './assets.js';
 import { createCrowd } from './crowd.js';
 import { buildWorld, DECOR_MODELS } from './world.js';
-import { buildGates, buildTrap, buildSquad, buildBoss } from './level.js';
+import { buildGateRow, buildBoss, gateLook } from './level.js';
+import { createSpells } from './spells.js';
 import { createFx } from './fx.js';
 import { play, blip, tickAudio, isMuted, setMuted, setSilent } from './audio.js';
 
-const H = ROAD.half;
+const H = FIELD.half;
 const $ = (id) => document.getElementById(id);
-const ui = {
-  canvas: $('game'),
-  levelLabel: $('level-label'),
-  regionLabel: $('region-label'),
-  gold: $('gold'),
-  mute: $('mute'),
-  progress: $('progress'),
-  progressFill: $('progress-fill'),
-  badges: $('badges'),
-  hint: $('hint'),
-  toast: $('toast'),
-  banner: $('banner'),
-  bannerTitle: $('banner-title'),
-  bannerSub: $('banner-sub'),
-  flash: $('flash'),
-  menu: $('menu'),
-  menuTitle: $('menu-title'),
-  menuText: $('menu-text'),
-  go: $('go'),
-  upgrades: $('upgrades'),
-  story: $('story'),
-  end: $('end'),
-  endTitle: $('end-title'),
-  endText: $('end-text'),
-  endGold: $('end-gold'),
-  next: $('next'),
-  loading: $('loading'),
-};
+const ui = Object.fromEntries(
+  [
+    'game', 'level-label', 'wave-label', 'wall-fill', 'wall-value', 'gold', 'mute', 'speed', 'preview', 'badges', 'hint', 'toast', 'banner', 'banner-title',
+    'banner-sub', 'flash', 'dock', 'army-chevalier', 'army-archer', 'army-mage', 'spells', 'cards', 'card-list', 'menu', 'regions', 'detail-title', 'detail-text',
+    'detail-note', 'go', 'buildings', 'story', 'menu-gold', 'end', 'end-title', 'end-stars', 'end-text', 'end-gold', 'next', 'loading',
+  ].map((id) => [id.replace(/-(\w)/g, (_, c) => c.toUpperCase()), $(id)]),
+);
 
-// ---------- Sauvegarde : niveau atteint, or, améliorations ----------
+// ---------- Sauvegarde : niveau atteint, étoiles, or, bâtiments ----------
 
-const SAVE_KEY = 'marche-du-roi';
-const save = { level: 1, gold: 0, retries: {}, upgrades: Object.fromEntries(Object.keys(UPGRADES).map((id) => [id, 0])) };
+const SAVE_KEY = 'dernier-rempart';
+const save = { level: 1, gold: 0, stars: {}, retries: {}, buildings: Object.fromEntries(Object.keys(BUILDINGS).map((id) => [id, 0])) };
 try {
   const stored = JSON.parse(localStorage.getItem(SAVE_KEY));
-  if (stored?.level) Object.assign(save, stored, { upgrades: { ...save.upgrades, ...stored.upgrades } });
+  if (stored?.level) Object.assign(save, stored, { buildings: { ...save.buildings, ...stored.buildings } });
 } catch {
   // rien d'enregistré, ou stockage indisponible (navigation privée) : on part de zéro
 }
@@ -60,12 +41,15 @@ function store() {
     // stockage indisponible : la progression ne sera simplement pas retenue
   }
 }
-const power = (id) => upgradeValue(id, save.upgrades[id]);
+const built = (id) => save.buildings[id];
+const totalStars = () => Object.values(save.stars).reduce((sum, s) => sum + s, 0);
+const regionOpen = (r) => totalStars() >= REGIONS[r].stars;
+const levelOpen = (n) => n <= save.level && n <= LEVEL_COUNT && regionOpen(regionOf(n));
 
 // ---------- Scène, caméra, lumières ----------
 
 const SKY = 0xbcd6e0;
-const renderer = new THREE.WebGLRenderer({ canvas: ui.canvas, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas: ui.game, antialias: true, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -73,11 +57,14 @@ renderer.toneMappingExposure = 1.05;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY);
-scene.fog = new THREE.Fog(SKY, 34, 82);
+scene.fog = new THREE.Fog(SKY, 40, 78);
 
-const FOV = 50;
-const PITCH = THREE.MathUtils.degToRad(44); // angle de la caméra au-dessus de l'horizon
-const camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 95);
+const FOV = 48;
+const PITCH = THREE.MathUtils.degToRad(40);
+const viewDir = new THREE.Vector3(0, Math.sin(PITCH), Math.cos(PITCH));
+const camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 120);
+const cameraTarget = new THREE.Vector3(0, 0, -10);
+const cameraBase = new THREE.Vector3();
 
 scene.add(new THREE.HemisphereLight(0xdcebff, 0x6f7c48, 1.35));
 const sun = new THREE.DirectionalLight(0xffe2b8, 2.9);
@@ -85,7 +72,9 @@ sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.bias = -0.0005;
 sun.shadow.normalBias = 0.03;
-Object.assign(sun.shadow.camera, { left: -15, right: 15, top: 22, bottom: -22, near: 1, far: 70 });
+sun.position.set(-10, 24, 4);
+sun.target.position.set(0, 0, -16);
+Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 34, bottom: -30, near: 1, far: 90 });
 scene.add(sun, sun.target);
 
 try {
@@ -95,20 +84,25 @@ try {
   throw error;
 }
 
-// Foules animées : soldats et archères de l'armée, squelettes et brutes ennemis.
-const crowd = await createCrowd(scene, {
-  soldat: { character: characters.soldat, capacity: ARMY.shown, triangles: 1100, clips: { run: ['Running_A', 8] } },
-  archer: { character: characters.archer, capacity: ARMY.shown, triangles: 1000, clips: { run: ['Running_A', 8] } },
-  squelette: { character: characters.squelette, capacity: 420, triangles: 900, clips: { idle: ['Idle', 6], run: ['Running_A', 8] } },
-  brute: { character: characters.brute, capacity: 140, triangles: 1100, clips: { idle: ['Idle', 6], run: ['Running_A', 8] } },
-});
+const world = buildWorld(scene);
 const fx = createFx(scene, camera);
 
-// ---------- Le capitaine (le roi à la tête de son armée) ----------
+// Foules : les soldats et chaque sorte d'ennemi, animés et dessinés en lot.
+const crowdSpecs = {
+  chevalier: { character: characters.chevalier, capacity: ARMY.shown, triangles: 1100, clips: { idle: ['Idle', 6], run: ['Running_A', 8], fight: ['1H_Melee_Attack_Chop', 6] } },
+  archer: { character: characters.archer, capacity: ARMY.shown, triangles: 1000, clips: { idle: ['Idle', 6], run: ['Running_A', 8], fight: ['2H_Ranged_Shoot', 6] } },
+  mage: { character: characters.mage, capacity: ARMY.shown, triangles: 1000, clips: { idle: ['Idle', 6], run: ['Running_A', 8], fight: ['Spellcast_Shoot', 6] } },
+};
+for (const [kind, def] of Object.entries(ENEMIES)) {
+  crowdSpecs[kind] = { character: characters[kind], capacity: 90, triangles: 900, clips: { walk: [def.walk, 8], fight: ['1H_Melee_Attack_Chop', 6], idle: ['Idle', 6] } };
+}
+const crowd = await createCrowd(scene, crowdSpecs);
 
+// Le capitaine, au milieu de sa ligne.
 const captain = (() => {
   const model = cloneSkinned(characters.capitaine.scene);
-  model.scale.setScalar(UNITS.capitaine.scale);
+  model.scale.setScalar(CAPTAIN.scale);
+  model.rotation.y = Math.PI;
   scene.add(model);
   const mixer = new THREE.AnimationMixer(model);
   const clip = (name, once) => {
@@ -135,479 +129,872 @@ const captain = (() => {
   };
 })();
 
-// ---------- Flèches ----------
-
+// Flèches et boules de feu.
 const arrowGeometry = mergeGeometries([
   new THREE.CylinderGeometry(0.02, 0.02, 0.5, 5).rotateX(Math.PI / 2),
   new THREE.ConeGeometry(0.055, 0.15, 6).rotateX(Math.PI / 2).translate(0, 0, 0.31),
   new THREE.BoxGeometry(0.13, 0.01, 0.14).translate(0, 0, -0.22),
   new THREE.BoxGeometry(0.01, 0.13, 0.14).translate(0, 0, -0.22),
 ]);
-const MAX_ARROWS = 90;
-const arrowMesh = new THREE.InstancedMesh(arrowGeometry, new THREE.MeshLambertMaterial({ color: 0xf6ead0 }), MAX_ARROWS);
+const arrowMaterial = new THREE.MeshLambertMaterial({ color: 0xf6ead0 });
+const MAX_ARROWS = 220;
+const arrowMesh = new THREE.InstancedMesh(arrowGeometry, arrowMaterial, MAX_ARROWS);
 arrowMesh.count = 0;
 arrowMesh.frustumCulled = false;
 scene.add(arrowMesh);
-const arrows = [];
+const fireMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffb347, toneMapped: false }), 60);
+fireMesh.count = 0;
+fireMesh.frustumCulled = false;
+scene.add(fireMesh);
 
 // ---------- État de la partie ----------
 
-// phase : 'menu', 'intro' (annonce du niveau), 'run' (la marche), 'won', 'lost'.
-// count : taille de l'armée, capitaine compris. x / target : position du capitaine en travers
-// de la route et l'endroit où le doigt l'envoie. z : position de la tête de l'armée.
-// battle : la troupe ou le chef qu'on affronte en ce moment (null hors combat).
-const game = { phase: 'menu', count: 1, x: 0, target: 0, z: 0, speed: 0, battle: null, kills: 0, arrowBank: 0, killBank: 0, lossBank: 0, timer: 0, clock: 0, quiet: false };
-let run = null; // tout ce qui est propre au niveau en cours (décor, portes, ennemis)
-const units = []; // soldats dessinés : { kind, x, z, phase, grow }
+// phase : 'menu', 'intro', 'prep' (les portes descendent avant une vague), 'wave', 'cards'
+// (choix d'une faveur), 'won', 'lost'. army : nombre de soldats de chaque sorte.
+// wounds : coups déjà encaissés par le chevalier en première ligne. mods : effets des cartes.
+const game = {
+  phase: 'menu',
+  level: null,
+  wave: 0,
+  army: { chevalier: 0, archer: 0, mage: 0 },
+  wounds: 0,
+  x: 0,
+  target: 0,
+  wallHp: 1,
+  wallMax: 1,
+  mods: null,
+  spells: {},
+  speedFactor: 1, // pacte : ennemis plus rapides pendant la vague
+  goldFactor: 1,
+  armyDamage: 0,
+  kills: 0,
+  clock: 0,
+  timer: 0,
+  waveClock: 0,
+  speed: 1,
+  quiet: false,
+  reward: 0,
+  stars: 0,
+};
+const enemies = [];
+const fallen = []; // chefs abattus, le temps de leur chute : { model, life }
+const queue = []; // ennemis à faire apparaître : { kind, x, at, boss }
+const rows = []; // rangées de portes sur la route
+const arrows = []; // { x, y, z, start, damage, pierce, gain, hit: Set }
+const fireballs = []; // { from, to, t, duration, damage, splash }
+const units = { chevalier: [], archer: [], mage: [] }; // soldats dessinés
 
-// Places des soldats dans la troupe : en spirale autour du centre, comme les graines d'un
-// tournesol, ce qui donne un groupe serré et naturel.
-const SLOTS = Array.from({ length: ARMY.shown }, (_, i) => {
-  const r = ARMY.spacing * Math.sqrt(i + 0.6);
-  const angle = i * 2.399963;
-  return { x: r * Math.cos(angle), z: r * Math.sin(angle) };
-});
+const fighting = () => game.phase === 'prep' || game.phase === 'wave';
+const soldierCount = () => game.army.chevalier + game.army.archer + game.army.mage;
+const enemyPower = () => 1 + 0.12 * (game.level.n - 1); // force des coups ennemis
+const spellPower = () => hpScale(game.level.n) * (1 + 0.12 * built('grimoire'));
 
-const playing = () => game.phase === 'run';
-const shownTarget = () => Math.max(0, Math.min(game.count - 1, ARMY.shown));
+// Effets des bâtiments.
+const knightHp = () => SOLDIERS.chevalier.hp + Math.floor(built('forge') / 2) + game.mods.knightHp;
+const knightDps = () => SOLDIERS.chevalier.dps * (1 + 0.1 * built('forge')) * game.mods.knightDps;
+const archerDamage = () => SOLDIERS.archer.damage * (1 + 0.08 * built('archerie')) * game.mods.archerDamage;
+const mageDamage = () => SOLDIERS.mage.damage * (1 + 0.1 * Math.max(0, built('mages') - 1)) * game.mods.mageDamage;
+const magesUnlocked = () => built('mages') > 0;
 
 // ---------- Interface ----------
-
-function setGold() {
-  ui.gold.textContent = save.gold.toLocaleString('fr-FR');
-}
 
 let toastTimer = 0;
 function toast(text) {
   ui.toast.textContent = text;
   ui.toast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (ui.toast.hidden = true), 1600);
+  toastTimer = setTimeout(() => (ui.toast.hidden = true), 1700);
 }
 
 function banner(title, sub = '') {
   ui.bannerTitle.textContent = title;
   ui.bannerSub.textContent = sub;
   ui.banner.classList.remove('show');
-  void ui.banner.offsetWidth; // relance l'animation
+  void ui.banner.offsetWidth;
   ui.banner.classList.add('show');
 }
 
-function flashRed() {
-  ui.flash.classList.remove('show');
+function flash(kind = 'red') {
+  ui.flash.className = kind;
   void ui.flash.offsetWidth;
   ui.flash.classList.add('show');
 }
 
-// Écran entre deux batailles : le prochain niveau et les améliorations.
-function showMenu() {
-  game.phase = 'menu';
-  const level = makeLevel(save.level, save.retries[save.level] ?? 0);
-  ui.menuTitle.textContent = level.name;
-  ui.menuText.textContent = `Niveau ${save.level}. ${level.text}${level.retries > 0 ? ' La dernière bataille a coûté des troupes à l’ennemi : il est moins nombreux.' : ''}`;
-  ui.story.textContent = save.level === 1 ? STORY : '';
-  ui.levelLabel.textContent = `Niveau ${save.level}`;
-  ui.regionLabel.textContent = level.name;
-  ui.upgrades.innerHTML = '';
-  for (const [id, def] of Object.entries(UPGRADES)) {
-    const levelNow = save.upgrades[id];
-    const cost = upgradeCost(id, levelNow);
-    const maxed = levelNow >= def.max;
-    const card = document.createElement('div');
-    card.className = 'upgrade';
-    card.innerHTML = `
-      <span class="upgrade-name">${def.name}</span>
-      <span class="upgrade-level">Niveau ${levelNow}${maxed ? ' (max)' : ''}</span>
-      <span class="upgrade-text">${def.text(upgradeValue(id, levelNow))}</span>
-      <button type="button" ${maxed || save.gold < cost ? 'disabled' : ''}>${maxed ? 'Max' : `<i class="coin"></i>${cost}`}</button>`;
-    card.querySelector('button').addEventListener('click', () => buy(id));
-    ui.upgrades.append(card);
+const plural = (n, word) => `${n} ${word}${n > 1 && !word.endsWith('s') ? 's' : ''}`;
+
+// Composition d'une vague, pour l'annoncer : « 12 squelettes · 4 gardes · Le Bourreau »
+function describeWave(wave) {
+  const counts = new Map();
+  for (const g of wave.groups) {
+    if (g.boss) continue;
+    counts.set(g.kind, (counts.get(g.kind) ?? 0) + g.count);
   }
-  setGold();
-  ui.end.hidden = true;
-  ui.menu.hidden = false;
-  ui.progress.hidden = true;
-  ui.hint.hidden = true;
+  const parts = [...counts].sort((a, b) => b[1] - a[1]).map(([kind, n]) => plural(n, ENEMIES[kind].name.toLowerCase()));
+  const boss = wave.groups.find((g) => g.boss);
+  if (boss) parts.push(BOSSES[boss.kind].name);
+  return parts.join(' · ');
 }
 
-function buy(id) {
-  const cost = upgradeCost(id, save.upgrades[id]);
-  if (save.gold < cost || save.upgrades[id] >= UPGRADES[id].max) return;
-  save.gold -= cost;
-  save.upgrades[id] += 1;
-  store();
-  play('coins', { volume: 1.2 });
-  showMenu();
+function showHud() {
+  const ratio = Math.max(0, game.wallHp / game.wallMax);
+  ui.wallFill.style.width = `${(ratio * 100).toFixed(1)}%`;
+  ui.wallFill.classList.toggle('low', ratio < 0.35);
+  ui.wallValue.textContent = Math.max(0, Math.ceil(game.wallHp));
+  ui.armyChevalier.textContent = Math.round(game.army.chevalier);
+  ui.armyArcher.textContent = Math.round(game.army.archer);
+  ui.armyMage.textContent = Math.round(game.army.mage);
+  ui.armyMage.parentElement.hidden = !magesUnlocked() && game.army.mage === 0;
 }
 
-// ---------- Niveau ----------
+// ---------- Soldats ----------
 
-function clearLevel() {
-  if (!run) return;
-  run.world.dispose();
-  for (const row of run.rows) row.dispose();
-  for (const trap of run.traps) trap.dispose();
-  run.boss.dispose();
-  run = null;
-}
-
-// withWorld : false pour les parties simulées des tests, qui n'ont pas besoin du décor.
-function startLevel(withWorld = true) {
-  clearLevel();
-  const level = makeLevel(save.level, save.retries[save.level] ?? 0);
-  const world = withWorld ? buildWorld(scene, level) : { dispose() {} };
-  const rows = level.items.filter((item) => item.kind === 'gates').map((item) => buildGates(scene, item));
-  const traps = level.items.filter((item) => item.kind === 'trap').map((item) => buildTrap(scene, item));
-  const squads = level.items.filter((item) => item.kind === 'squad' || item.kind === 'horde').map((item) => buildSquad(item, item.kind === 'horde' || item.wide));
-  const boss = buildBoss(scene, level.items.find((item) => item.kind === 'boss'));
-  run = { level, world, rows, traps, squads, boss, horde: squads[squads.length - 1], bossSeen: false, endTimer: 0, reward: 0 };
-
-  Object.assign(game, { phase: 'intro', count: 1 + power('recrues'), x: 0, target: 0, z: 0, speed: 0, battle: null, kills: 0, arrowBank: 0, killBank: 0, lossBank: 0, timer: 1.6 });
-  units.length = 0;
-  syncUnits({ x: 0, z: 3 }, true);
-  for (const p of arrows) p.dead = true;
-  arrows.length = 0;
-  fx.clear();
-  captain.model.visible = true;
-  captain.show('idle');
-  ui.menu.hidden = true;
-  ui.end.hidden = true;
-  ui.progress.hidden = false;
-  ui.levelLabel.textContent = `Niveau ${level.n}`;
-  ui.regionLabel.textContent = level.name;
-  ui.hint.hidden = save.level > 2;
-  banner(`Niveau ${level.n}`, level.name);
-  play('horn', { vary: 0.02 });
-}
-
-// ---------- Armée ----------
-
-// Ajuste le nombre de soldats dessinés à la taille de l'armée. Les nouveaux arrivent depuis
-// `from` (la porte franchie) ; quand il en faut moins, on retire ceux de devant en combat,
-// ceux du fond sinon.
-function syncUnits(from = null, instant = false) {
-  const wanted = shownTarget();
-  while (units.length < wanted) {
-    const i = units.length;
-    units.push({
-      kind: i % 3 === 1 ? 'archer' : 'soldat',
-      x: (from?.x ?? game.x) + (Math.random() - 0.5) * 1.2,
-      z: (from?.z ?? game.z + 2) + (Math.random() - 0.5) * 1.2,
-      phase: Math.random() * 2,
-      grow: instant ? 1 : 0,
-    });
+// Nombre de soldats dessinés de chaque sorte : proportionnel à l'armée, au plus ARMY.shown.
+function shownCounts() {
+  const total = soldierCount();
+  const room = Math.min(Math.round(total), ARMY.shown);
+  const counts = {};
+  for (const type of SOLDIER_TYPES) {
+    const n = game.army[type];
+    counts[type] = n <= 0 ? 0 : Math.max(1, Math.round((n / Math.max(1, total)) * room));
   }
-  while (units.length > wanted) removeUnit(game.battle ? frontUnit() : units.length - 1);
+  return counts;
 }
 
-// Index du soldat le plus avancé (celui qui tombe le premier au contact).
-function frontUnit() {
-  let best = 0;
-  for (let i = 1; i < units.length; i++) if (units[i].z < units[best].z) best = i;
-  return best;
+// Ajuste les soldats dessinés. from : d'où arrivent les nouveaux (une porte).
+function syncUnits(from = null) {
+  const counts = shownCounts();
+  for (const type of SOLDIER_TYPES) {
+    const list = units[type];
+    while (list.length < counts[type]) {
+      list.push({ type, x: from?.x ?? game.x + (Math.random() - 0.5) * 2, z: from?.z ?? FIELD.front + 3, phase: Math.random() * 3, grow: 0, cooldown: Math.random() * 1.5 });
+    }
+    while (list.length > counts[type]) {
+      // Les chevaliers tombent en première ligne, les autres au fond.
+      const unit = type === 'chevalier' ? list.shift() : list.pop();
+      if (!game.quiet) fx.burst({ x: unit.x, y: 0.4, z: unit.z }, 4, { hue: 0xd8c8a0, from: 0.2, to: 0.5, life: 0.5, speed: 1.2, up: 0.6, drag: 3, alpha: 0.6, spread: 0.3 });
+    }
+  }
 }
 
-function removeUnit(index, effect = true) {
-  const unit = units[index];
-  units.splice(index, 1);
-  if (effect && !game.quiet) fx.burst({ x: unit.x, y: 0.4, z: unit.z }, 4, { hue: 0xd8c8a0, from: 0.2, to: 0.5, life: 0.5, speed: 1.2, up: 0.6, drag: 3, alpha: 0.6, spread: 0.3 });
-}
-
-// Pertes : `amount` soldats tombent (le capitaine est le dernier).
-function lose(amount) {
-  game.count = Math.max(0, game.count - amount);
-  syncUnits();
-  if (game.count === 0) defeat();
-}
-
-// Le soldat dessiné numéro `index` est pris dans un piège : il représente plusieurs soldats
-// quand l'armée est plus grande que ce qu'on dessine.
-function trapUnit(index) {
-  const weight = Math.max(1, (game.count - 1) / Math.max(1, units.length));
-  game.lossBank += weight;
-  const lost = Math.floor(game.lossBank);
-  game.lossBank -= lost;
-  const unit = units[index];
-  removeUnit(index);
-  if (!game.quiet) fx.burst({ x: unit.x, y: 0.5, z: unit.z }, 6, { hue: 0xff6a4a, from: 0.14, to: 0.04, life: 0.4, speed: 1.6, up: 1.2, lit: 1, spread: 0.2 });
-  game.count = Math.max(1, game.count - lost);
-  syncUnits({ x: game.x, z: game.z + 4 });
-}
-
-// Où chaque soldat doit se tenir : la troupe suit le capitaine ; trop large, elle s'allonge
-// en colonne derrière lui, et se tasse contre le muret si elle le touche.
+// Largeur de la troupe : elle grandit avec l'armée jusqu'à ARMY.maxCols soldats de front.
+let halfWidth = 0.5;
 function formation(dt) {
-  const n = units.length;
-  const reach = ARMY.spacing * Math.sqrt(n + 0.6);
-  const room = H - 0.4;
-  const squeeze = Math.min(1, ARMY.width / Math.max(0.01, reach));
-  const stretch = 1 / squeeze;
-  const centerZ = game.z + 0.8 + reach * stretch * 0.85;
-  const follow = Math.min(1, dt * 7);
-  for (let i = 0; i < n; i++) {
-    const unit = units[i];
-    const slot = SLOTS[i];
-    const tx = Math.max(-room, Math.min(room, game.x + slot.x * squeeze));
-    const tz = centerZ + slot.z * stretch * 0.85;
-    unit.z -= game.speed * dt; // ils marchent au même pas que le capitaine
+  const order = SOLDIER_TYPES.flatMap((type) => units[type]);
+  const n = order.length;
+  const cols = Math.max(1, Math.min(ARMY.maxCols, Math.round(Math.sqrt(n) * 1.4)));
+  halfWidth = n === 0 ? 0 : ((Math.min(cols, n) - 1) / 2) * ARMY.spacing + 0.4;
+  const follow = Math.min(1, dt * 8);
+  order.forEach((unit, i) => {
+    const row = Math.floor(i / cols);
+    const inRow = Math.min(cols, n - row * cols);
+    const tx = game.x + ((i % cols) - (inRow - 1) / 2) * ARMY.spacing;
+    const tz = FIELD.front + 0.65 + row * ARMY.spacing;
+    unit.moving = Math.abs(tx - unit.x) > 0.15;
     unit.x += (tx - unit.x) * follow;
     unit.z += (tz - unit.z) * follow;
     unit.grow = Math.min(1, unit.grow + dt * 3);
+  });
+}
+
+// L'armée barre-t-elle la route à cet endroit ?
+const blocks = (x) => soldierCount() >= 1 && Math.abs(x - game.x) <= halfWidth + 0.25;
+
+// Pertes : les coups reçus tuent d'abord les chevaliers (qui encaissent plusieurs coups),
+// puis les archers et les mages.
+function resolveArmyDamage() {
+  let damage = game.armyDamage;
+  game.armyDamage = 0;
+  let lost = 0;
+  while (damage > 0 && soldierCount() >= 1) {
+    if (game.army.chevalier >= 1) {
+      const take = Math.min(damage, knightHp() - game.wounds);
+      game.wounds += take;
+      damage -= take;
+      if (game.wounds >= knightHp() - 1e-6) {
+        game.army.chevalier -= 1;
+        game.wounds = 0;
+        lost += 1;
+      }
+    } else {
+      const type = Math.random() * (game.army.archer + game.army.mage) < game.army.archer ? 'archer' : 'mage';
+      if (game.army[type] < 1) break;
+      game.army[type] -= 1;
+      damage -= 1;
+      lost += 1;
+    }
+  }
+  if (lost > 0) syncUnits();
+  return lost;
+}
+
+// Retire `count` soldats répartis entre les sortes (porte « − », coup du Bourreau...).
+function removeSoldiers(count, frontFirst = false) {
+  let left = Math.min(Math.round(count), Math.floor(soldierCount()));
+  if (frontFirst) {
+    const knights = Math.min(left, Math.floor(game.army.chevalier));
+    game.army.chevalier -= knights;
+    left -= knights;
+  }
+  const total = soldierCount();
+  if (left > 0 && total > 0) {
+    const share = left / total;
+    for (const type of SOLDIER_TYPES) game.army[type] = Math.max(0, Math.round(game.army[type] * (1 - share)));
+  }
+  syncUnits();
+}
+
+// ---------- Ennemis ----------
+
+function spawnEnemy(kind, x, z, { raised = false } = {}) {
+  const boss = Boolean(BOSSES[kind]);
+  const def = boss ? BOSSES[kind] : ENEMIES[kind];
+  const hp = def.hp * hpScale(game.level.n) * (boss ? game.level.relief : 1);
+  const enemy = {
+    kind,
+    def,
+    boss,
+    x: Math.max(-H + 0.4, Math.min(H - 0.4, x)),
+    z,
+    hp,
+    maxHp: hp,
+    state: 'walk',
+    stun: 0,
+    flash: 0,
+    phase: Math.random() * 3,
+    rank: Math.random() * 1.3, // pour qu'ils ne s'empilent pas tous au même endroit
+    cooldown: 1 + Math.random(),
+    raised,
+    speedNow: def.speed,
+    height: 2.3 * def.scale,
+    alive: true,
+  };
+  if (boss) {
+    enemy.model = buildBoss(scene, kind);
+    if (!game.quiet) {
+      banner(def.name, 'entre dans la bataille');
+      play('horn', { rate: 0.7, vary: 0 });
+      fx.shake(0.45);
+    }
+  }
+  enemies.push(enemy);
+  return enemy;
+}
+
+function killEnemy(enemy) {
+  enemy.alive = false;
+  enemies.splice(enemies.indexOf(enemy), 1);
+  game.kills += 1;
+  // Chaque ennemi abattu recharge les sorts.
+  for (const id of Object.keys(SPELLS)) {
+    const gauge = game.spells[id];
+    gauge.charge = Math.min(spellNeed(id), gauge.charge + enemy.def.cost * (enemy.raised ? 0.3 : 1));
+  }
+  if (enemy.boss) {
+    enemy.model.show('death');
+    fallen.push({ model: enemy.model, life: 2.5 });
+  }
+  if (game.quiet) return;
+  fx.burst({ x: enemy.x, y: enemy.height * 0.5, z: enemy.z }, enemy.boss ? 30 : 6, { hue: 0xefe8d4, from: 0.14, to: enemy.boss ? 1 : 0.4, life: 0.55, speed: enemy.boss ? 2.6 : 1.3, up: 1, drag: 2.5, alpha: 0.7, spread: 0.3 });
+  play('bones', { vary: 0.18, volume: 0.6 });
+  if (enemy.boss) {
+    fx.shake(0.8);
+    play('impact', { rate: 0.7, vary: 0 });
   }
 }
 
-// Étendue de l'armée en travers de la route.
-function armySpan() {
-  let low = game.x - 0.35;
-  let high = game.x + 0.35;
-  for (const unit of units) {
-    low = Math.min(low, unit.x - 0.25);
-    high = Math.max(high, unit.x + 0.25);
+// Blesse un ennemi. front : coup reçu de face (le bouclier du garde arrête les flèches).
+// magic : sort ou boule de feu (atteint les spectres, ignore les boucliers).
+function hurt(enemy, damage, { arrow = false, magic = false, quiet = false } = {}) {
+  if (!enemy.alive) return;
+  if (arrow && enemy.def.shield) damage *= enemy.def.shield;
+  enemy.hp -= damage;
+  if (!quiet) enemy.flash = 1;
+  if (enemy.hp <= 0) killEnemy(enemy);
+}
+
+function moveEnemies(dt) {
+  const power = enemyPower();
+  for (const e of [...enemies]) {
+    if (!e.alive) continue;
+    e.stun = Math.max(0, e.stun - dt);
+    e.flash = Math.max(0, e.flash - dt * 6);
+    const slowed = spells.burning(e.z) ? SPELLS.flammes.slow : 1;
+    e.speedNow = e.stun > 0 ? 0 : e.def.speed * game.speedFactor * slowed;
+    const def = e.def;
+    const stopAtArmy = FIELD.front - 0.6 - e.rank;
+    const stopAtWall = FIELD.wall - 0.8 - e.rank * 0.5;
+
+    // Ceux qui restent à distance : nécromanciens, Dame des Marais, arbalétriers.
+    const holdAt = def.raise ? def.raise.holdAt : def.shoot && blocks(e.x) ? FIELD.front - def.shoot.range : null;
+    if (holdAt !== null && e.z >= holdAt - 0.05) {
+      e.state = 'hold';
+      e.cooldown -= dt;
+      if (e.cooldown <= 0 && e.stun === 0) {
+        if (def.raise) {
+          e.cooldown = def.raise.every;
+          raiseDead(e);
+        } else {
+          e.cooldown = def.shoot.every;
+          shootAtArmy(e, def.shoot.damage * power);
+        }
+      }
+      continue;
+    }
+
+    // Le sapeur explose au premier contact : contre l'armée ou contre la muraille.
+    if (def.blast) {
+      e.z += e.speedNow * dt;
+      if (blocks(e.x) && e.z >= stopAtArmy + e.rank) explode(e, 'army');
+      else if (e.z >= FIELD.wall - 0.8) explode(e, 'wall');
+      continue;
+    }
+
+    // Au contact de l'armée (sauf les spectres, qui la traversent).
+    if (!def.ghost && blocks(e.x) && e.z >= stopAtArmy - 0.05) {
+      e.state = 'fight';
+      e.z = Math.min(e.z, stopAtArmy);
+      if (e.stun === 0) game.armyDamage += def.dps * power * dt;
+      if (def.cleave && e.stun === 0) {
+        e.cooldown -= dt;
+        if (e.cooldown <= 0) {
+          e.cooldown = def.cleave.every;
+          cleave(e);
+        }
+      }
+      continue;
+    }
+
+    // Sinon, il marche vers la muraille et la frappe sans relâche.
+    if (e.z < stopAtWall) {
+      e.state = 'walk';
+      e.z = Math.min(stopAtWall, e.z + e.speedNow * dt);
+    } else {
+      e.state = 'wall';
+      if (e.stun === 0) damageWall(def.wall * power * dt);
+      if (game.mods.oil > 0) hurt(e, game.mods.oil * hpScale(game.level.n) * dt, { magic: true, quiet: true });
+    }
   }
-  return [low, high];
+}
+
+function raiseDead(caster) {
+  if (enemies.length > 80) return;
+  const x = caster.x + (Math.random() - 0.5) * 2;
+  const z = caster.z + 0.8 + Math.random();
+  spawnEnemy('squelette', x, z, { raised: true });
+  if (game.quiet) return;
+  fx.burst({ x, y: 0.3, z }, 10, { hue: 0x9dffb0, from: 0.2, to: 0.04, life: 0.7, speed: 1.2, up: 1.4, lit: 1, spread: 0.4 });
+  play('summon', { volume: 0.6 });
+}
+
+// Carreau d'arbalète : il part vers l'armée et blesse un soldat à l'arrivée.
+function shootAtArmy(enemy, damage) {
+  arrows.push({ x: enemy.x, y: 1, z: enemy.z + 0.3, start: enemy.z, enemy: true, damage, toX: game.x + (Math.random() - 0.5) * halfWidth });
+  if (!game.quiet) play('arrow', { rate: 0.7, volume: 0.5 });
+}
+
+function explode(enemy, target) {
+  const { blast } = enemy.def;
+  const power = enemyPower();
+  if (target === 'army') game.armyDamage += blast.army * power;
+  else damageWall(blast.wall * power);
+  enemy.hp = 0;
+  killEnemy(enemy);
+  if (game.quiet) return;
+  fx.burst({ x: enemy.x, y: 0.4, z: enemy.z }, 22, { hue: 0xffa04a, from: 0.3, to: 0.05, life: 0.6, speed: 3, up: 2, lit: 1, spread: 0.4 });
+  fx.burst({ x: enemy.x, y: 0.3, z: enemy.z }, 12, { hue: 0x5c5248, from: 0.4, to: 1.2, life: 1, speed: 1.6, up: 1, drag: 2, alpha: 0.6, spread: 0.5 });
+  fx.shake(target === 'wall' ? 0.5 : 0.3);
+  play('impact', { rate: 0.8, vary: 0.05 });
+}
+
+// Coup du Bourreau : il fauche plusieurs soldats d'un seul geste.
+function cleave(boss) {
+  removeSoldiers(boss.def.cleave.kills, true);
+  if (game.quiet) return;
+  boss.model.show('attack');
+  fx.burst({ x: boss.x, y: 0.6, z: FIELD.front + 0.5 }, 18, { hue: 0xff8a6a, from: 0.2, to: 0.05, life: 0.5, speed: 3.4, up: 1, lit: 1, spread: 0.8 });
+  fx.shake(0.4);
+  flash('red');
+  play('sword', { volume: 2, rate: 0.6 });
+}
+
+function damageWall(amount) {
+  game.wallHp -= amount;
+  wallHit = 1;
+  if (game.wallHp <= 0) defeat();
+}
+
+// ---------- Tirs de l'armée ----------
+
+const archerRate = () => SOLDIERS.archer.fire / game.mods.archerRate;
+
+// Chaque archer dessiné tire à son rythme ; sa flèche vaut autant que les archers qu'il
+// représente. Les mages lancent des boules de feu sur l'ennemi le plus proche.
+// Volées de flèches : au plus ARROWS_PER_SECOND flèches par seconde, tirées par des archers pris
+// au hasard ; chacune porte une part des dégâts de toute la compagnie. Une flèche plantée dans
+// une porte n'ajoute que 1 : une grande armée ne fait pas exploser les portes.
+const ARROWS_PER_SECOND = 12;
+const ARROW_SPEED = 26;
+let volley = 0;
+function shoot(dt) {
+  const anyTarget = enemies.length > 0 || rows.some((row) => !row.passed);
+  const archers = units.archer;
+  const shots = game.army.archer / archerRate(); // flèches par seconde de toute la compagnie
+  const rate = Math.min(ARROWS_PER_SECOND, shots);
+  volley = anyTarget && archers.length ? volley + rate * dt : 0;
+  while (volley >= 1) {
+    volley -= 1;
+    const unit = archers[Math.floor(Math.random() * archers.length)];
+    unit.shooting = 0.5;
+    if (arrows.length >= MAX_ARROWS) continue;
+    // Les archers visent en priorité ce qui menace la muraille : les sapeurs, puis ceux qui
+    // débordent l'armée, puis les plus avancés. Sans cible, ils tirent droit devant (sur les portes).
+    let target = null;
+    let best = -Infinity;
+    for (const e of enemies) {
+      const distance = Math.hypot(e.x - unit.x, e.z - unit.z);
+      if (distance > SOLDIERS.archer.range) continue;
+      const leaking = e.state === 'wall' || (!blocks(e.x) && e.z > FIELD.spawn + 6) || e.def.ghost;
+      const score = e.z + (leaking ? 18 : 0) + (e.def.blast ? 14 : 0) + Math.random() * 6;
+      if (score > best) {
+        best = score;
+        target = e;
+      }
+    }
+    let vx = 0;
+    let vz = -1;
+    if (target) {
+      const lead = Math.hypot(target.x - unit.x, target.z - unit.z) / ARROW_SPEED;
+      const dx = target.x - unit.x;
+      const dz = Math.min(FIELD.wall, target.z + target.speedNow * lead) - unit.z;
+      const length = Math.hypot(dx, dz) || 1;
+      vx = dx / length;
+      vz = dz / length;
+    }
+    arrows.push({ x: unit.x + (Math.random() - 0.5) * 0.1, y: 1, z: unit.z - 0.4, vx: vx * ARROW_SPEED, vz: vz * ARROW_SPEED, travelled: 0, damage: (archerDamage() * shots) / rate, pierce: game.mods.pierce, hit: null });
+    if (!game.quiet) play('arrow', { volume: 0.3 });
+  }
+  const mages = units.mage;
+  const mageWeight = mages.length ? game.army.mage / mages.length : 0;
+  for (const unit of mages) {
+    unit.cooldown -= dt;
+    if (unit.cooldown > 0) continue;
+    // L'ennemi le plus proche de la ligne, à portée et pas trop sur le côté.
+    let target = null;
+    for (const e of enemies) {
+      if (e.z < FIELD.front - SOLDIERS.mage.range || Math.abs(e.x - unit.x) > 4.5) continue;
+      if (!target || e.z > target.z) target = e;
+    }
+    if (!target) continue;
+    unit.cooldown = SOLDIERS.mage.fire * (0.85 + Math.random() * 0.3);
+    unit.shooting = 0.8;
+    const duration = 0.7;
+    const to = new THREE.Vector3(target.x, 0.1, Math.min(target.z + target.speedNow * duration, FIELD.wall));
+    fireballs.push({ from: new THREE.Vector3(unit.x, 1.2, unit.z), to, t: 0, duration, damage: mageDamage() * mageWeight, splash: SOLDIERS.mage.splash * game.mods.mageSplash });
+    if (!game.quiet) play('fire', { volume: 0.6 });
+  }
+}
+
+// Archers des remparts : ils tirent sur les ennemis au pied de la muraille.
+let rampartTimer = 0;
+function rampartArchers(dt) {
+  rampartTimer -= dt;
+  if (rampartTimer > 0) return;
+  rampartTimer = 0.5;
+  // Ils visent d'abord les sapeurs qui approchent, puis ceux qui frappent la muraille.
+  const attackers = enemies.filter((e) => e.state === 'wall' || e.z > FIELD.wall - 7);
+  if (attackers.length === 0) return;
+  const sappers = attackers.filter((e) => e.def.blast);
+  const pool = sappers.length ? sappers : attackers;
+  const target = pool.reduce((a, b) => (b.z > a.z ? b : a));
+  const damage = WALL.archers * (1 + 0.35 * built('muraille')) * game.mods.wallArchers * hpScale(game.level.n) * 0.5;
+  arrows.push({ x: target.x + (Math.random() - 0.5) * 0.4, y: 2.2, z: FIELD.wall + 0.2, start: FIELD.wall + 0.2, down: true, target, damage });
+}
+
+function flyArrows(dt) {
+  for (let i = arrows.length - 1; i >= 0; i--) {
+    const arrow = arrows[i];
+    // Carreau d'un arbalétrier ennemi : il vole vers l'armée.
+    if (arrow.enemy) {
+      arrow.z += 18 * dt;
+      arrow.x += (arrow.toX - arrow.x) * Math.min(1, dt * 3);
+      if (arrow.z >= FIELD.front + 0.6) {
+        if (blocks(arrow.x)) game.armyDamage += arrow.damage;
+        arrows.splice(i, 1);
+      }
+      continue;
+    }
+    // Flèche des remparts : elle plonge sur sa cible.
+    if (arrow.down) {
+      arrow.z -= 20 * dt;
+      arrow.y = Math.max(0.6, arrow.y - 3 * dt);
+      if (!arrow.target.alive || arrow.z <= arrow.target.z) {
+        if (arrow.target.alive) hurt(arrow.target, arrow.damage);
+        arrows.splice(i, 1);
+      }
+      continue;
+    }
+    const before = arrow.z;
+    arrow.x += arrow.vx * dt;
+    arrow.z += arrow.vz * dt;
+    arrow.travelled += ARROW_SPEED * dt;
+    let done = Math.abs(arrow.x) > H + 0.5;
+    // Une porte sur sa route : la flèche s'y plante (et fait monter son chiffre).
+    for (const row of rows) {
+      if (done || row.passed || row.z > before || row.z < arrow.z) continue;
+      const half = row.halves[arrow.x < 0 ? 0 : 1];
+      if (half.gate.op === 'add') {
+        half.gate.value += half.gate.armored ? GATES.armoredGain : GATES.arrowGain;
+        row.bump(half);
+      }
+      done = true;
+    }
+    if (!done) {
+      for (const e of enemies) {
+        const reach = 0.42 + (e.boss ? 0.6 : 0);
+        if ((e.x - arrow.x) ** 2 + (e.z - arrow.z) ** 2 > reach * reach || arrow.hit?.has(e)) continue;
+        hurt(e, arrow.damage, { arrow: true });
+        if (arrow.pierce > 0) {
+          arrow.pierce -= 1;
+          (arrow.hit ??= new Set()).add(e);
+          continue;
+        }
+        done = true;
+        break;
+      }
+    }
+    if (done || arrow.travelled > SOLDIERS.archer.range) arrows.splice(i, 1);
+  }
+  for (let i = fireballs.length - 1; i >= 0; i--) {
+    const ball = fireballs[i];
+    ball.t += dt / ball.duration;
+    if (ball.t < 1) continue;
+    for (const e of [...enemies]) if ((e.x - ball.to.x) ** 2 + (e.z - ball.to.z) ** 2 <= ball.splash ** 2) hurt(e, ball.damage, { magic: true });
+    if (!game.quiet) {
+      fx.burst({ x: ball.to.x, y: 0.3, z: ball.to.z }, 12, { hue: 0xff8a3a, from: 0.3, to: 0.05, life: 0.5, speed: 2.2, up: 1.4, lit: 1, spread: 0.3 });
+      play('impact', { volume: 0.3, rate: 1.3 });
+    }
+    fireballs.splice(i, 1);
+  }
+}
+
+// Mêlée : les chevaliers frappent les ennemis au contact, le plus proche du capitaine d'abord.
+// Sans chevaliers, archers et mages se défendent comme ils peuvent.
+function melee(dt) {
+  const engaged = enemies.filter((e) => e.state === 'fight');
+  if (engaged.length === 0) return;
+  engaged.sort((a, b) => Math.abs(a.x - game.x) - Math.abs(b.x - game.x));
+  let damage = (game.army.chevalier * knightDps() + (game.army.archer + game.army.mage) * 0.25) * dt;
+  for (const e of engaged) {
+    if (damage <= 0) break;
+    const take = Math.min(damage, e.hp);
+    hurt(e, take, { quiet: Math.random() > 0.15 });
+    damage -= take;
+  }
+  if (!game.quiet && Math.random() < dt * 8) play('sword', { volume: 0.4, vary: 0.2 });
 }
 
 // ---------- Portes ----------
 
 function crossGates() {
-  for (const row of run.rows) {
-    if (row.passed || game.z > row.item.z) continue;
-    const index = game.x < 0 ? 0 : 1;
-    const half = row.halves[index];
-    const before = game.count;
-    game.count = Math.min(9999, Math.max(1, Math.round(applyGate(half.gate, game.count))));
-    row.cross(index);
-    const gained = game.count - before;
-    const at = { x: (index === 0 ? -1 : 1) * H * 0.5, z: row.item.z };
-    if (!game.quiet) {
-      fx.floatText({ x: at.x, y: 2.6, z: at.z }, gained >= 0 ? `+${gained}` : `−${-gained}`, gained >= 0 ? '#bfe0ff' : '#ffb9a3');
-      fx.burst({ x: at.x, y: 1, z: at.z }, 18, { hue: gained >= 0 ? 0x8fc4ff : 0xff7a5c, from: 0.2, to: 0.05, life: 0.7, speed: 2.2, up: 1.6, lit: 1, spread: 1.2 });
-      if (gained < 0) flashRed();
-      play(gained >= 0 ? 'ready' : 'fall', { rate: half.gate.op === 'mul' ? 1.25 : 1 });
+  const fog = enemies.some((e) => e.def.fog);
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    row.refresh(fog);
+    if (!row.passed && row.z >= FIELD.front - 0.1) {
+      const index = game.x < 0 ? 0 : 1;
+      row.cross(index);
+      applyGate(row.halves[index].gate, index);
     }
-    syncUnits({ x: at.x, z: at.z });
-  }
-}
-
-// ---------- Pièges ----------
-
-function springTraps() {
-  for (const trap of run.traps) {
-    const ahead = trap.item.z - game.z;
-    if (trap.item.trap === 'tonneaux') trap.active = ahead > -45 && ahead < 25;
-    if (Math.abs(ahead) > 8 && trap.item.trap === 'piques') continue;
-    if (trap.item.trap === 'tonneaux' && !trap.active) continue;
-    for (let i = units.length - 1; i >= 0; i--) {
-      if (!trap.hits(units[i].x, units[i].z)) continue;
-      trapUnit(i);
-      if (!game.quiet) play('impact', { volume: 0.35, rate: 1.4 });
-    }
-    // Tonneau éclaté : ses planches volent.
-    for (const at of trap.broken.splice(0)) {
-      if (game.quiet) continue;
-      fx.burst({ x: at.x, y: 0.4, z: at.z }, 14, { hue: 0x8a5a2b, from: 0.12, to: 0.08, life: 0.8, speed: 2.6, up: 2.4, gravity: 9, spread: 0.4 });
-      fx.burst({ x: at.x, y: 0.3, z: at.z }, 8, { hue: 0xd8c8a0, from: 0.3, to: 0.8, life: 0.7, speed: 1.4, up: 0.6, drag: 2.5, alpha: 0.6, spread: 0.4 });
-      play('impact', { volume: 0.7, rate: 0.9 });
+    if (row.z > FIELD.wall + 4) {
+      row.dispose();
+      rows.splice(i, 1);
     }
   }
 }
 
-// ---------- Squelettes ----------
-
-function aliveIn(squad) {
-  return squad.units.filter((unit) => unit.alive);
-}
-
-function killEnemy(unit) {
-  unit.alive = false;
-  game.kills += 1;
-  if (game.quiet) return;
-  fx.burst({ x: unit.x, y: 0.5, z: unit.z }, 6, { hue: 0xefe8d4, from: 0.14, to: 0.4, life: 0.5, speed: 1.3, up: 1, drag: 2.5, alpha: 0.7, spread: 0.2 });
-  play('bones', { vary: 0.18, volume: 0.6 });
-}
-
-// Retire des points de vie à un squelette : 1 pour un coup d'épée, moins pour une flèche.
-function hurtEnemy(unit, amount = 1) {
-  unit.hp -= amount;
-  unit.flash = 1;
-  if (unit.hp <= 0.001) killEnemy(unit);
-}
-
-function moveSquads(dt) {
-  for (const squad of run.squads) {
-    if (squad.cleared) continue;
-    const alive = aliveIn(squad);
-    if (alive.length === 0) {
-      squad.cleared = true;
-      if (game.battle === squad) endBattle();
-      continue;
-    }
-    let front = -Infinity;
-    for (const unit of alive) front = Math.max(front, unit.z);
-    const gap = game.z - front;
-    squad.front = front;
-    // L'armée est passée à côté de la troupe : elle ne la rattrapera plus.
-    if (gap < -1.5) {
-      squad.cleared = true;
-      continue;
-    }
-    // Les squelettes chargent quand l'armée approche, puis tiennent la ligne.
-    if (gap < 11) squad.charging = true;
-    if (squad.charging && gap > 0.7) {
-      const step = Math.min(2.8 * dt, gap - 0.7);
-      for (const unit of alive) unit.z += step;
-    }
-    if (!game.battle && gap <= 1.05) {
-      const [low, high] = armySpan();
-      if (Math.min(high, squad.right + 0.3) - Math.max(low, squad.left - 0.3) > 0.2) startBattle(squad);
-    }
-  }
-}
-
-function startBattle(foe) {
-  game.battle = foe;
-  game.killBank = 0;
-  captain.show('fight');
-  if (!game.quiet) play('sword', { volume: 1.2, rate: 0.8 });
-}
-
-function endBattle() {
-  game.battle = null;
-  if (game.phase === 'run') captain.show('run');
-}
-
-// Mêlée : à chaque coup, un soldat tombe et l'ennemi le plus proche perd un point de vie.
-function fight(dt) {
-  const foe = game.battle;
-  if (!foe) return;
-  const isBoss = foe === run.boss;
-  const enemyHp = isBoss ? foe.hp : aliveIn(foe).reduce((sum, unit) => sum + unit.hp, 0);
-  game.killBank += (BATTLE.rate + BATTLE.perUnit * Math.min(game.count, enemyHp)) * dt;
-  while (game.killBank >= 1 && game.battle === foe && game.phase === 'run') {
-    game.killBank -= 1;
-    if (isBoss) {
-      foe.hp -= 1;
-      if (!game.quiet && Math.random() < 0.3) fx.burst({ x: (Math.random() - 0.5) * 1.6, y: 1.2, z: foe.item.z + 0.6 }, 4, { hue: 0xfff1b8, from: 0.16, to: 0.04, life: 0.3, speed: 2, up: 1, lit: 1 });
-      if (foe.hp <= 0) bossDown();
-    } else {
-      const alive = aliveIn(foe);
-      // Le squelette le plus avancé et le plus proche du capitaine encaisse le coup.
-      let target = alive[0];
-      for (const unit of alive) if (unit.z > target.z + 0.2 || (Math.abs(unit.z - target.z) <= 0.2 && Math.abs(unit.x - game.x) < Math.abs(target.x - game.x))) target = unit;
-      hurtEnemy(target);
-      if (aliveIn(foe).length === 0) {
-        foe.cleared = true;
-        endBattle();
+// Effet d'une porte franchie. Renvoie le texte à afficher.
+function applyGate(gate, index) {
+  const before = { ...game.army };
+  const all = (factor) => {
+    for (const type of SOLDIER_TYPES) game.army[type] = Math.max(0, Math.round(game.army[type] * factor));
+  };
+  let text = '';
+  let good = true;
+  switch (gate.op) {
+    case 'add': {
+      let value = Math.round(gate.value);
+      if (value >= 0) {
+        value = Math.round(value * (1 + game.mods.gateBonus));
+        if (gate.unit) {
+          const unit = gate.unit === 'mage' && !magesUnlocked() ? 'archer' : gate.unit;
+          game.army[unit] += value;
+          text = `+${value} ${SOLDIERS[unit].name.toLowerCase()}`;
+        } else {
+          // Une porte « − » que les flèches ont fait passer en positif : des renforts de tout type.
+          const total = Math.max(1, soldierCount());
+          for (const type of SOLDIER_TYPES) game.army[type] += Math.round((value * (game.army[type] || (type === 'chevalier' ? 1 : 0))) / total);
+          text = `+${value} soldats`;
+        }
+      } else {
+        const loss = Math.round(-value * game.mods.malus);
+        removeSoldiers(loss);
+        text = `−${loss} soldats`;
+        good = false;
       }
-    }
-    if (!game.quiet) play('sword', { volume: 0.55, vary: 0.2 });
-    lose(1);
-  }
-}
-
-// ---------- Le chef de fin ----------
-
-function approachBoss() {
-  const boss = run.boss;
-  if (!boss.alive || !run.horde.cleared) return;
-  const gap = game.z - boss.item.z;
-  if (!run.bossSeen && gap < 14) {
-    run.bossSeen = true;
-    boss.show('taunt');
-    if (!game.quiet) {
-      banner(boss.item.name, 'barre la route');
-      play('horn', { rate: 0.7, vary: 0 });
-      fx.shake(0.4);
-    }
-  }
-  if (!game.battle && gap <= 1.8) {
-    boss.show('attack');
-    startBattle(boss);
-  }
-}
-
-function bossDown() {
-  const boss = run.boss;
-  boss.alive = false;
-  boss.hp = 0;
-  boss.show('death');
-  game.kills += 1;
-  endBattle();
-  victory();
-  if (game.quiet) return;
-  fx.shake(0.9);
-  fx.burst({ x: 0, y: 0.6, z: boss.item.z }, 30, { hue: 0xefe8d4, from: 0.3, to: 1.1, life: 1, speed: 2.6, up: 1.8, drag: 2, alpha: 0.7, spread: 0.8 });
-  play('impact', { rate: 0.7, vary: 0 });
-}
-
-// ---------- Flèches ----------
-
-function shoot(dt) {
-  const rate = Math.min(ARROWS.maxRate, ARROWS.rate + ARROWS.perSoldier * game.count) * power('archers');
-  game.arrowBank += rate * dt;
-  while (game.arrowBank >= 1) {
-    game.arrowBank -= 1;
-    if (arrows.length >= MAX_ARROWS) continue;
-    const archers = units.filter((unit) => unit.kind === 'archer');
-    const from = archers.length > 0 ? archers[Math.floor(Math.random() * archers.length)] : { x: game.x, z: game.z };
-    arrows.push({ x: from.x + (Math.random() - 0.5) * 0.15, y: 1.05, z: from.z - 0.4, start: from.z });
-    if (!game.quiet) play('arrow', { volume: 0.35 });
-  }
-}
-
-function flyArrows(dt) {
-  const gain = power('fleches');
-  for (let i = arrows.length - 1; i >= 0; i--) {
-    const arrow = arrows[i];
-    const before = arrow.z;
-    arrow.z -= ARROWS.speed * dt;
-    let hit = false;
-
-    // Une porte devant l'armée : la flèche s'y plante et fait monter son chiffre.
-    for (const row of run.rows) {
-      if (row.passed || row.item.z > game.z || row.item.z > before || row.item.z < arrow.z) continue;
-      const half = row.halves[arrow.x < 0 ? 0 : 1];
-      if (half.gate.op !== 'mul') half.gate.value += gain;
-      row.refresh(half);
-      if (!game.quiet) fx.burst({ x: arrow.x, y: 1.4, z: row.item.z }, 3, { hue: 0xfff1b8, from: 0.12, to: 0.03, life: 0.25, speed: 1.2, up: 0.6, lit: 1 });
-      hit = true;
       break;
     }
-    // Sinon, un squelette sur sa trajectoire.
-    if (!hit) {
-      for (const squad of run.squads) {
-        if (squad.cleared || squad.front === undefined || squad.front < arrow.z - 0.4) continue;
-        for (const unit of squad.units) {
-          if (!unit.alive || unit.z > before + 0.3 || unit.z < arrow.z - 0.3 || Math.abs(unit.x - arrow.x) > 0.42) continue;
-          hurtEnemy(unit, ARROWS.damage);
-          hit = true;
-          break;
-        }
-        if (hit) break;
-      }
+    case 'mul': {
+      const factor = gate.value + game.mods.multi;
+      all(factor);
+      text = `×${factor} !`;
+      break;
     }
-    // Ou le chef de fin.
-    const boss = run.boss;
-    if (!hit && boss.alive && boss.item.z <= before + 0.6 && boss.item.z >= arrow.z - 0.6 && Math.abs(arrow.x) < 1.4) {
-      boss.hp -= ARROWS.damage;
-      hit = true;
-      if (boss.hp <= 0) bossDown();
+    case 'div': {
+      all(1 / (1 + (gate.value - 1) * game.mods.malus));
+      text = `÷${gate.value}`;
+      good = false;
+      break;
     }
-    if (hit || arrow.start - arrow.z > ARROWS.range) arrows.splice(i, 1);
+    case 'gamble': {
+      good = Math.random() < 0.5;
+      all(good ? 3 + game.mods.multi : 1 / (1 + game.mods.malus));
+      text = good ? 'Pari gagné : ×3 !' : 'Pari perdu : ÷2';
+      break;
+    }
+    case 'swap': {
+      const moved = game.army[gate.from];
+      game.army[gate.to] += moved;
+      game.army[gate.from] = 0;
+      if (gate.from === 'chevalier') game.wounds = 0;
+      text = `${moved} ${SOLDIERS[gate.from].name.toLowerCase()} → ${SOLDIERS[gate.to].name.toLowerCase()}`;
+      break;
+    }
+    case 'sacrifice': {
+      const loss = Math.round(soldierCount() * 0.25 * game.mods.malus);
+      removeSoldiers(loss);
+      const emptiest = Object.keys(SPELLS).reduce((a, b) => (game.spells[a].charge / spellNeed(a) <= game.spells[b].charge / spellNeed(b) ? a : b));
+      game.spells[emptiest].charge = spellNeed(emptiest);
+      text = `−${loss} soldats, ${SPELLS[emptiest].short} prêt`;
+      good = false;
+      break;
+    }
+    case 'pact': {
+      game.speedFactor = 1.3;
+      game.goldFactor *= 2;
+      text = 'Pacte : or ×2';
+      break;
+    }
+  }
+  const at = { x: (index === 0 ? -1 : 1) * H * 0.5, z: FIELD.front };
+  syncUnits({ x: at.x, z: at.z - 1 });
+  if (game.quiet) return text;
+  fx.floatText({ x: at.x, y: 2.8, z: at.z - 1 }, text, good ? '#bfe0ff' : '#ffb9a3');
+  fx.burst({ x: at.x, y: 1, z: at.z }, 18, { hue: good ? 0x8fc4ff : 0xff7a5c, from: 0.2, to: 0.05, life: 0.7, speed: 2.2, up: 1.6, lit: 1, spread: 1.2 });
+  play(good ? 'ready' : 'fall');
+  if (!good && soldierCount() < SOLDIER_TYPES.reduce((s, t) => s + before[t], 0)) flash('red');
+  return text;
+}
+
+// ---------- Sorts ----------
+
+const spells = createSpells({ scene, fx, enemies, hurt, play: (...args) => !game.quiet && play(...args), flash: () => flash('bolt'), viewDir, arrowGeometry, arrowMaterial });
+const spellNeed = (id) => SPELLS[id].cost * (1 - Math.min(0.5, 0.06 * built('grimoire'))) * game.mods.recharge + SPELLS[id].growth * game.spells[id].casts;
+const spellReady = (id) => game.spells[id].charge >= spellNeed(id) - 1e-6;
+
+function castSpell(id) {
+  if (!fighting()) return false;
+  if (!spellReady(id)) return toast(`${SPELLS[id].name} : ${Math.floor((game.spells[id].charge / spellNeed(id)) * 100)} %`), false;
+  if (enemies.length === 0) return toast('Aucun ennemi en vue'), false;
+  spells.cast(id, spellPower());
+  game.spells[id].charge = 0;
+  game.spells[id].casts += 1;
+  return true;
+}
+
+// ---------- Cartes entre les vagues ----------
+
+function freshMods() {
+  return { archerDamage: 1, archerRate: 1, knightHp: 0, knightDps: 1, mageDamage: 1, mageSplash: 1, oil: 0, wallArchers: 1, gateBonus: 0, malus: 1, multi: 0, recharge: 1, pierce: 0, gold: 1 };
+}
+
+const CARD_EFFECTS = {
+  flechesFeu: (m) => (m.archerDamage *= 1.4),
+  arcsLongs: (m) => (m.archerRate *= 1.3),
+  plates: (m) => (m.knightHp += 2),
+  lames: (m) => (m.knightDps *= 1.5),
+  braises: (m) => (m.mageDamage *= 1.5),
+  souffle: (m) => (m.mageSplash *= 1.4),
+  renfortsK: () => (game.army.chevalier += 6 + 2 * game.level.n),
+  renfortsA: () => (game.army.archer += 6 + 2 * game.level.n),
+  macons: () => {
+    game.wallMax *= 1.2;
+    game.wallHp = Math.min(game.wallMax, game.wallHp + 0.3 * game.wallMax);
+  },
+  huile: (m) => (m.oil += 3),
+  remparts: (m) => (m.wallArchers *= 2),
+  benediction: (m) => (m.gateBonus += 0.3),
+  contre: (m) => (m.malus *= 0.5),
+  multi: (m) => (m.multi += 1),
+  echo: (m) => (m.recharge *= 0.65),
+  percant: (m) => (m.pierce += 1),
+  butin: (m) => (m.gold *= 1.5),
+};
+
+let offered = [];
+function offerCards() {
+  const pool = Object.keys(CARDS).filter((id) => CARDS[id].needs !== 'mage' || magesUnlocked() || game.army.mage > 0);
+  offered = [];
+  while (offered.length < 3 && pool.length > 0) offered.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  game.phase = 'cards';
+  if (game.quiet) return;
+  ui.hint.hidden = true;
+  ui.cardList.innerHTML = '';
+  offered.forEach((id, i) => {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `card ${CARDS[id].icon}`;
+    card.innerHTML = `<span class="card-name">${CARDS[id].name}</span><span class="card-text">${CARDS[id].text}</span>`;
+    card.addEventListener('click', () => chooseCard(i));
+    ui.cardList.append(card);
+  });
+  ui.cards.hidden = false;
+}
+
+function chooseCard(index) {
+  if (game.phase !== 'cards') return;
+  const id = offered[index];
+  CARD_EFFECTS[id](game.mods);
+  ui.cards.hidden = true;
+  syncUnits();
+  if (!game.quiet) {
+    blip(780);
+    toast(CARDS[id].name);
+  }
+  startPrep(game.wave + 1);
+}
+
+// ---------- Déroulé d'un niveau ----------
+
+let level = null;
+
+function clearBattle() {
+  for (const e of enemies) e.model?.dispose();
+  enemies.length = 0;
+  queue.length = 0;
+  for (const row of rows) row.dispose();
+  rows.length = 0;
+  arrows.length = 0;
+  fireballs.length = 0;
+  spells.clear();
+  fx.clear();
+}
+
+// withScreens : false pour les parties simulées (pas d'écrans ni d'annonces).
+function startLevel(n, withScreens = true) {
+  clearBattle();
+  level = makeLevel(n, save.retries[n] ?? 0);
+  const wallMax = WALL.hp * (1 + 0.15 * built('muraille'));
+  Object.assign(game, {
+    level,
+    wave: -1,
+    army: { chevalier: 5 + 2 * built('caserne'), archer: 4 + 2 * built('archerie'), mage: built('mages') },
+    wounds: 0,
+    x: 0,
+    target: 0,
+    wallHp: wallMax,
+    wallMax,
+    mods: freshMods(),
+    spells: Object.fromEntries(Object.keys(SPELLS).map((id) => [id, { charge: 0, casts: 0 }])),
+    speedFactor: 1,
+    goldFactor: 1,
+    armyDamage: 0,
+    kills: 0,
+    phase: 'intro',
+    timer: withScreens ? 2 : 0,
+    reward: 0,
+  });
+  for (const type of SOLDIER_TYPES) units[type].length = 0;
+  syncUnits({ x: 0, z: FIELD.front + 4 });
+  captain.show('idle');
+  if (!withScreens) return;
+  ui.menu.hidden = true;
+  ui.end.hidden = true;
+  ui.dock.hidden = false;
+  ui.levelLabel.textContent = `Niveau ${n}`;
+  ui.hint.hidden = n > 1;
+  banner(`Niveau ${n}`, level.region);
+  play('horn', { vary: 0.02 });
+}
+
+// Les portes descendent ; la vague suivante est annoncée.
+function startPrep(w) {
+  game.wave = w;
+  game.phase = 'prep';
+  game.speedFactor = 1;
+  const wave = level.waves[w];
+  wave.gates.forEach((row, i) => {
+    // La troisième rangée arrive pendant la vague : il faudra choisir entre elle et l'ennemi.
+    const delay = i < 2 ? row.offset : 26;
+    rows.push(buildGateRow(scene, row.gates.map((g) => ({ ...g })), FIELD.spawn - delay));
+  });
+  game.timer = (FIELD.front - FIELD.spawn + 8) / GATES.speed + 0.5;
+  if (game.quiet) return;
+  ui.waveLabel.textContent = `Vague ${w + 1}/${level.waves.length}`;
+  ui.preview.innerHTML = `<b>Vague ${w + 1}</b> · ${describeWave(wave)}`;
+  ui.preview.hidden = false;
+}
+
+function startWave() {
+  const wave = level.waves[game.wave];
+  game.phase = 'wave';
+  game.waveClock = 0;
+  queue.length = 0;
+  for (const group of wave.groups) {
+    for (let i = 0; i < group.count; i++) queue.push({ kind: group.kind, x: group.lane + (Math.random() - 0.5) * 1.6, at: group.at + i * group.gap });
+  }
+  queue.sort((a, b) => a.at - b.at);
+  if (game.quiet) return;
+  banner(game.wave === level.waves.length - 1 ? 'Dernière vague' : `Vague ${game.wave + 1}`);
+  play('horn', { vary: 0.02 });
+}
+
+function updatePhase(dt) {
+  if (game.phase === 'intro') {
+    game.timer -= dt;
+    if (game.timer <= 0) startPrep(0);
+    return;
+  }
+  if (game.phase === 'prep') {
+    game.timer -= dt;
+    if (game.timer <= 0) startWave();
+    return;
+  }
+  if (game.phase === 'wave') {
+    game.waveClock += dt;
+    while (queue.length > 0 && queue[0].at <= game.waveClock) {
+      const next = queue.shift();
+      spawnEnemy(next.kind, next.x, FIELD.spawn - Math.random() * 2);
+    }
+    if (queue.length === 0 && enemies.length === 0) {
+      if (game.wave >= level.waves.length - 1) victory();
+      else offerCards();
+    }
   }
 }
 
-// ---------- Fin de bataille ----------
-
 function victory() {
-  if (game.phase !== 'run') return;
+  if (!fighting()) return;
   game.phase = 'won';
-  game.timer = 2.2;
-  const level = run.level;
-  run.reward = Math.round((REWARD.base + REWARD.perLevel * level.n + REWARD.perSurvivor * game.count) * power('tresor'));
-  save.gold += run.reward;
-  save.level = level.n + 1;
-  delete save.retries[level.n];
+  game.timer = 2.4;
+  const ratio = game.wallHp / game.wallMax;
+  game.stars = ratio >= 0.7 ? 3 : ratio >= 0.35 ? 2 : 1;
+  const n = level.n;
+  const first = !save.stars[n];
+  game.reward = Math.round((REWARD.base + REWARD.perLevel * n) * (1 + 0.25 * (game.stars - 1)) * game.mods.gold * game.goldFactor * (first ? 2 : 1));
+  save.gold += game.reward;
+  save.stars[n] = Math.max(save.stars[n] ?? 0, game.stars);
+  save.level = Math.max(save.level, n + 1);
+  delete save.retries[n];
   store();
   captain.show('cheer');
   if (game.quiet) return;
@@ -616,187 +1003,302 @@ function victory() {
 }
 
 function defeat() {
-  if (game.phase !== 'run') return;
+  if (!fighting()) return;
   game.phase = 'lost';
-  game.timer = 2.2;
-  run.reward = Math.round((8 + game.kills * 0.3) * power('tresor'));
-  save.gold += run.reward;
-  save.retries[run.level.n] = (save.retries[run.level.n] ?? 0) + 1;
+  game.timer = 2.4;
+  game.wallHp = 0;
+  game.reward = Math.round(10 + game.kills * 0.4);
+  save.gold += game.reward;
+  save.retries[level.n] = (save.retries[level.n] ?? 0) + 1;
   store();
   captain.show('death');
   if (game.quiet) return;
   play('horn', { rate: 0.62, vary: 0 });
-  flashRed();
+  flash('red');
+  fx.shake(0.8);
 }
 
 function showEnd() {
   const won = game.phase === 'won';
   ui.end.classList.toggle('lost', !won);
-  ui.endTitle.textContent = won ? 'Victoire !' : 'L’armée est tombée';
+  ui.endTitle.textContent = won ? 'Hautval tient bon !' : 'La muraille est tombée';
+  ui.endStars.innerHTML = won ? [1, 2, 3].map((s) => `<span class="${s <= game.stars ? 'on' : ''}">★</span>`).join('') : '';
   ui.endText.textContent = won
-    ? `${run.level.name} : la route est libre. ${game.count > 1 ? `${game.count} soldats ont survécu` : 'Seul le roi a survécu'} à la bataille.`
-    : `${game.kills === 0 ? 'Aucun squelette n’est tombé' : game.kills === 1 ? 'Un squelette est tombé' : `${game.kills} squelettes sont tombés`} avant nous. Améliore tes troupes et retente ta chance.`;
-  ui.endGold.innerHTML = `<i class="coin"></i> +${run.reward} or`;
+    ? `Muraille à ${Math.round((100 * game.wallHp) / game.wallMax)} %, ${game.kills} morts renvoyés à la poussière.`
+    : `${game.kills} morts sont tombés avant la brèche. Renforce le château et reviens : l'ennemi a laissé des plumes, il sera moins nombreux.`;
+  ui.endGold.innerHTML = `<i class="coin"></i> +${game.reward} or`;
   ui.next.textContent = won ? 'Continuer' : 'Réessayer';
-  setGold();
-  ui.hint.hidden = true;
+  ui.gold.textContent = save.gold.toLocaleString('fr-FR');
   ui.end.hidden = false;
-  ui.progress.hidden = true;
+  ui.dock.hidden = true;
+  ui.preview.hidden = true;
+  ui.hint.hidden = true;
 }
 
 // ---------- Boucle de jeu ----------
 
+let wallHit = 0;
+
 // Fait avancer la partie de `dt` secondes (sans rien dessiner).
 function update(dt) {
   game.clock += dt;
-  if (game.phase === 'intro') {
-    game.timer -= dt;
-    if (game.timer <= 0) {
-      game.phase = 'run';
-      captain.show('run');
-    }
-  }
   if (game.phase === 'won' || game.phase === 'lost') {
     game.timer -= dt;
     if (game.timer <= 0 && ui.end.hidden && !game.quiet) showEnd();
   }
-  if (!run) return;
-
-  if (playing()) {
-    game.x += (game.target - game.x) * Math.min(1, dt * 9);
-    const wanted = game.battle ? 0 : ARMY.speed;
-    game.speed += (wanted - game.speed) * Math.min(1, dt * 7);
-    game.z -= game.speed * dt;
-    crossGates();
-    springTraps();
-    moveSquads(dt);
-    approachBoss();
-    fight(dt);
-    shoot(dt);
-  } else {
-    game.speed = 0;
-  }
-  formation(dt);
+  if (!level || game.phase === 'menu' || game.phase === 'cards') return;
+  updatePhase(dt);
+  const step = ARMY.speed * dt;
+  game.x += Math.max(-step, Math.min(step, game.target - game.x));
+  formation(dt); // les soldats prennent place dès l'annonce du niveau
+  if (!fighting()) return;
+  for (const row of rows) row.update(dt, GATES.speed);
+  crossGates();
+  moveEnemies(dt);
+  melee(dt);
+  shoot(dt);
+  rampartArchers(dt);
   flyArrows(dt);
-  for (const row of run.rows) row.update(dt);
-  for (const trap of run.traps) trap.update(dt);
+  spells.update(dt);
+  if (game.armyDamage > 0) resolveArmyDamage();
 }
 
 // ---------- Dessin ----------
 
 const matrix = new THREE.Matrix4();
 const spot = new THREE.Vector3();
-const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
-const one = new THREE.Vector3(1.5, 1.5, 1.5);
-const cameraTarget = new THREE.Vector3();
-let cameraX = 0;
-let cameraDistance = 18;
-let armyDepth = 0; // profondeur de la troupe derrière le capitaine, lissée
+const forward = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+const backward = new THREE.Quaternion();
+const aim = new THREE.Quaternion();
+const up = new THREE.Vector3(0, 1, 0);
+const arrowScale = new THREE.Vector3(1.6, 1.6, 1.6);
+const ballScale = new THREE.Vector3(1, 1, 1);
 
 function draw(dt) {
   crowd.begin();
-  const pace = game.speed > 0.5 ? 1.15 : 0.55;
-  for (const unit of units) crowd.put(unit.kind, 'run', unit.x, 0, unit.z, Math.PI, game.clock * pace + unit.phase, UNITS[unit.kind].scale * unit.grow);
-  if (run) {
-    for (const squad of run.squads) {
-      if (squad.front !== undefined && squad.front < game.z - 70) continue; // trop loin pour être vue
-      for (const unit of squad.units) {
-        if (!unit.alive) continue;
-        unit.flash = Math.max(0, unit.flash - dt * 6);
-        crowd.put(unit.type, squad.charging ? 'run' : 'idle', unit.x, 0, unit.z, 0, game.clock + unit.phase, UNITS[unit.type].scale * (1 + 0.18 * unit.flash));
-      }
+  const battle = enemies.some((e) => e.state === 'fight');
+  for (const type of SOLDIER_TYPES) {
+    for (const unit of units[type]) {
+      unit.shooting = Math.max(0, (unit.shooting ?? 0) - dt);
+      const clip = unit.moving ? 'run' : (type === 'chevalier' ? battle : unit.shooting > 0) ? 'fight' : 'idle';
+      crowd.put(type, clip, unit.x, 0, unit.z, Math.PI, game.clock + unit.phase, SOLDIERS[type].scale * unit.grow);
     }
-    run.boss.update(dt);
+  }
+  for (const e of enemies) {
+    if (e.boss) {
+      e.model.model.position.set(e.x, 0, e.z);
+      e.model.show(e.state === 'fight' || e.state === 'wall' ? 'attack' : e.state === 'hold' ? 'taunt' : 'walk');
+      continue;
+    }
+    const clip = e.state === 'walk' ? 'walk' : e.state === 'hold' ? 'idle' : 'fight';
+    const time = e.stun > 0 ? e.phase : game.clock * (clip === 'walk' ? e.def.walkSpeed * game.speedFactor : 1) + e.phase;
+    crowd.put(e.kind, clip, e.x, 0, e.z, 0, time, e.def.scale * (1 + 0.16 * e.flash));
   }
   crowd.end();
+  for (const e of enemies) if (e.boss) e.model.update(dt * game.speed);
+  for (let i = fallen.length - 1; i >= 0; i--) {
+    fallen[i].model.update(dt);
+    if ((fallen[i].life -= dt) > 0) continue;
+    fallen[i].model.dispose();
+    fallen.splice(i, 1);
+  }
 
-  arrowMesh.count = arrows.length;
-  arrows.forEach((arrow, i) => arrowMesh.setMatrixAt(i, matrix.compose(spot.set(arrow.x, arrow.y, arrow.z), turn, one)));
+  arrowMesh.count = Math.min(MAX_ARROWS, arrows.length);
+  for (let i = 0; i < arrowMesh.count; i++) {
+    const a = arrows[i];
+    // La flèche pointe dans le sens où elle vole.
+    const facing = a.vx !== undefined ? aim.setFromAxisAngle(up, Math.atan2(a.vx, a.vz)) : a.enemy ? backward : forward;
+    arrowMesh.setMatrixAt(i, matrix.compose(spot.set(a.x, a.y, a.z), facing, arrowScale));
+  }
   arrowMesh.instanceMatrix.needsUpdate = true;
+  fireMesh.count = Math.min(60, fireballs.length);
+  for (let i = 0; i < fireMesh.count; i++) {
+    const b = fireballs[i];
+    spot.lerpVectors(b.from, b.to, b.t);
+    spot.y += Math.sin(Math.PI * b.t) * 2.2;
+    fireMesh.setMatrixAt(i, matrix.compose(spot, backward, ballScale));
+    if (!game.quiet && Math.random() < 0.6) fx.emit({ x: spot.x, y: spot.y, z: spot.z, life: 0.3, from: 0.3, to: 0.05, hue: 0xff8a3a, alpha: 0.8, lit: 1 });
+  }
+  fireMesh.instanceMatrix.needsUpdate = true;
 
-  captain.model.position.set(game.x, 0, game.z);
-  captain.model.rotation.y = Math.PI + (game.target - game.x) * 0.25; // il penche du côté où il tourne
+  captain.model.position.set(game.x, 0, FIELD.front + 0.15);
+  const moving = Math.abs(game.target - game.x) > 0.1;
+  if (fighting()) captain.show(moving ? 'run' : battle ? 'fight' : 'idle');
   captain.update(dt);
+  spells.animate(dt * game.speed);
 
-  // Caméra derrière l'armée, assez haut pour voir les portes qui approchent ; elle recule
-  // quand l'armée grossit, pour que toute la troupe reste à l'écran.
-  let depth = 0;
-  for (const unit of units) depth = Math.max(depth, unit.z - game.z);
-  armyDepth += (depth - armyDepth) * Math.min(1, dt * 2);
-  cameraX += (game.x * 0.4 - cameraX) * Math.min(1, dt * 3);
-  const lookZ = game.z - 3.2 + armyDepth * 0.45;
-  const distance = cameraDistance + armyDepth * 0.55;
-  cameraTarget.set(cameraX, 0, lookZ);
-  camera.position.set(cameraX, Math.sin(PITCH) * distance, lookZ + Math.cos(PITCH) * distance).add(fx.cameraOffset());
-  camera.lookAt(cameraTarget);
-  sun.target.position.set(cameraX, 0, game.z - 8);
-  sun.position.set(cameraX - 9, 20, game.z - 2);
+  // La muraille rougit quand on la frappe.
+  wallHit = Math.max(0, wallHit - dt * 3);
+  world.rampart.material.color.setRGB(1, 1 - 0.45 * wallHit, 1 - 0.45 * wallHit);
 
+  camera.position.copy(cameraBase).add(fx.cameraOffset());
   fx.update(dt);
   showBadges();
-  if (run) ui.progressFill.style.width = `${Math.min(100, (-game.z / run.level.length) * 100)}%`;
+  showDock();
+  if (level) showHud();
   renderer.render(scene, camera);
 }
 
 // ---------- Nombres au-dessus des troupes ----------
 
 const badgePool = [];
-function badge(index) {
+const projected = new THREE.Vector3();
+function placeBadge(index, x, y, z, html, kind) {
   while (badgePool.length <= index) {
     const element = document.createElement('div');
     element.className = 'badge';
     ui.badges.append(element);
-    badgePool.push({ element, text: '', kind: '' });
+    badgePool.push({ element, html: '', kind: '' });
   }
-  return badgePool[index];
-}
-
-const projected = new THREE.Vector3();
-function placeBadge(slot, x, y, z, text, kind) {
+  const slot = badgePool[index];
   projected.set(x, y, z).project(camera);
   const visible = projected.z < 1 && Math.abs(projected.x) < 1.2 && Math.abs(projected.y) < 1.2;
   slot.element.hidden = !visible;
   if (!visible) return;
-  const px = ((projected.x + 1) / 2) * window.innerWidth;
-  const py = ((1 - projected.y) / 2) * window.innerHeight;
-  slot.element.style.transform = `translate(${px}px, ${py}px) translate(-50%, -100%)`;
+  slot.element.style.transform = `translate(${((projected.x + 1) / 2) * window.innerWidth}px, ${((1 - projected.y) / 2) * window.innerHeight}px) translate(-50%, -100%)`;
   if (slot.kind !== kind) {
     slot.kind = kind;
     slot.element.className = `badge ${kind}`;
   }
-  if (slot.text !== text) {
-    slot.text = text;
-    slot.element.innerHTML = text;
-    slot.element.classList.remove('bump');
-    void slot.element.offsetWidth;
-    slot.element.classList.add('bump');
+  if (slot.html !== html) {
+    slot.html = html;
+    slot.element.innerHTML = html;
   }
 }
 
 function showBadges() {
   let used = 0;
-  if (run && game.phase !== 'menu') {
-    placeBadge(badge(used++), game.x, 2.35, game.z + 0.4, String(game.count), '');
-    for (const squad of run.squads) {
-      if (squad.cleared || squad.front === undefined || squad.front < game.z - 45 || used >= 5) continue;
-      const alive = aliveIn(squad);
-      if (alive.length === 0) continue;
-      const hp = Math.ceil(alive.reduce((sum, unit) => sum + unit.hp, 0) - 0.01);
-      const x = squad.item.kind === 'horde' || squad.item.wide ? 0 : (squad.left + squad.right) / 2;
-      placeBadge(badge(used++), x, 1.7, squad.front, String(hp), 'enemy');
-    }
-    const boss = run.boss;
-    if (boss.alive && run.horde.cleared) {
-      const life = Math.max(0, boss.hp / boss.maxHp) * 100;
-      placeBadge(badge(used++), 0, boss.height + 0.5, boss.item.z, `${boss.item.name}<span class="boss-bar"><span style="width:${life.toFixed(0)}%"></span></span>`, 'enemy boss');
+  if (level && game.phase !== 'menu') {
+    placeBadge(used++, game.x, 2.3, FIELD.front + 0.5, String(Math.round(soldierCount())), '');
+    for (const e of enemies) {
+      if (!e.boss) continue;
+      const life = Math.max(0, e.hp / e.maxHp) * 100;
+      placeBadge(used++, e.x, e.height + 0.5, e.z, `${e.def.name}<span class="boss-bar"><span style="width:${life.toFixed(0)}%"></span></span>`, 'enemy boss');
     }
   }
   for (let i = used; i < badgePool.length; i++) badgePool[i].element.hidden = true;
 }
 
+// ---------- Barre du bas : sorts ----------
+
+const SPELL_ICONS = {
+  pluie: '<path d="M4 3l7 7M9 3l7 7M14 3l7 7" /><path d="M11 6.5V10H7.5M16 6.5V10h-3.5M21 6.5V10h-3.5" /><path d="M5 15l2 2M10 15l2 2M15 15l2 2M7 20l2 2M12 20l2 2" />',
+  foudre: '<path class="solid" d="M13.5 2 5 13.5h5.5L9.5 22 19 9.8h-5.8z" />',
+  flammes: '<path class="solid" d="M12 2c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-3.5 2-5.5 1 1.5 1.5 2.5 1.5 4C12 8 13 5 12 2z" />',
+};
+const spellButtons = Object.fromEntries(
+  Object.keys(SPELLS).map((id) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'action';
+    button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${SPELL_ICONS[id]}</svg><span class="action-name">${SPELLS[id].short}</span>`;
+    button.addEventListener('click', () => castSpell(id));
+    ui.spells.append(button);
+    return [id, { button, shown: -1 }];
+  }),
+);
+
+function showDock() {
+  if (!level || !game.spells.pluie) return;
+  for (const [id, slot] of Object.entries(spellButtons)) {
+    const fill = Math.min(100, Math.floor((game.spells[id].charge / spellNeed(id)) * 25) * 4);
+    if (fill === slot.shown) continue;
+    slot.shown = fill;
+    slot.button.style.setProperty('--fill', fill);
+    slot.button.classList.toggle('ready', fill >= 100);
+  }
+}
+
+// ---------- Menu : campagne et château ----------
+
+let selected = 1;
+
+function showMenu() {
+  game.phase = 'menu';
+  clearBattle();
+  level = null;
+  for (const type of SOLDIER_TYPES) units[type].length = 0;
+  selected = Math.min(selected, LEVEL_COUNT);
+  if (!levelOpen(selected)) selected = Math.max(1, Math.min(save.level, LEVEL_COUNT));
+  while (selected > 1 && !levelOpen(selected)) selected -= 1;
+  ui.story.textContent = STORY;
+  ui.menuGold.innerHTML = `<i class="coin"></i> ${save.gold.toLocaleString('fr-FR')} or · ${totalStars()} ★`;
+  ui.gold.textContent = save.gold.toLocaleString('fr-FR');
+
+  ui.regions.innerHTML = '';
+  REGIONS.forEach((region, r) => {
+    const open = regionOpen(r);
+    const section = document.createElement('div');
+    section.className = `region${open ? '' : ' locked'}`;
+    section.innerHTML = `<p class="region-name">${region.name}${open ? '' : ` · ${region.stars} ★ requises`}</p>`;
+    const grid = document.createElement('div');
+    grid.className = 'levels';
+    for (let i = 1; i <= 5; i++) {
+      const n = r * 5 + i;
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = `level${n === selected ? ' selected' : ''}`;
+      tile.disabled = !levelOpen(n);
+      const stars = save.stars[n] ?? 0;
+      tile.innerHTML = `<span class="level-number">${n}</span><span class="level-stars">${[1, 2, 3].map((s) => `<i class="${s <= stars ? 'on' : ''}">★</i>`).join('')}</span>`;
+      tile.addEventListener('click', () => {
+        blip();
+        selected = n;
+        showMenu();
+      });
+      grid.append(tile);
+    }
+    section.append(grid);
+    ui.regions.append(section);
+  });
+
+  const preview = makeLevel(selected, save.retries[selected] ?? 0);
+  ui.detailTitle.textContent = `Niveau ${selected} · ${preview.region}`;
+  ui.detailText.textContent = preview.text;
+  const notes = [];
+  for (const kind of preview.newest) notes.push(`<b>Nouvel ennemi : ${ENEMIES[kind].name}.</b> ${ENEMIES[kind].lore}`);
+  if (preview.boss) notes.push(`<b>Chef : ${BOSSES[preview.boss].name}.</b> ${BOSSES[preview.boss].lore}`);
+  if (preview.retries > 0) notes.push('Ta dernière défense a coûté cher à l’ennemi : il est moins nombreux.');
+  notes.push(`${preview.waves.length} vagues.`);
+  ui.detailNote.innerHTML = notes.join('<br />');
+
+  ui.buildings.innerHTML = '';
+  for (const [id, def] of Object.entries(BUILDINGS)) {
+    const now = built(id);
+    const cost = buildingCost(id, now);
+    const maxed = now >= def.max;
+    const card = document.createElement('div');
+    card.className = 'building';
+    card.innerHTML = `
+      <span class="building-name">${def.name} <small>niv. ${now}</small></span>
+      <span class="building-text">${def.text(now)}</span>
+      <span class="building-next">${maxed ? 'Niveau maximal' : `→ ${def.text(now + 1)}`}</span>
+      <button type="button" ${maxed || save.gold < cost ? 'disabled' : ''}>${maxed ? 'Max' : `<i class="coin"></i>${cost}`}</button>`;
+    card.querySelector('button').addEventListener('click', () => build(id));
+    ui.buildings.append(card);
+  }
+  ui.menu.hidden = false;
+  ui.end.hidden = true;
+  ui.cards.hidden = true;
+  ui.dock.hidden = true;
+  ui.preview.hidden = true;
+  ui.hint.hidden = true;
+  ui.levelLabel.textContent = 'Hautval';
+  ui.waveLabel.textContent = `${totalStars()} ★`;
+}
+
+function build(id) {
+  const cost = buildingCost(id, built(id));
+  if (save.gold < cost || built(id) >= BUILDINGS[id].max) return;
+  save.gold -= cost;
+  save.buildings[id] += 1;
+  store();
+  play('build', { volume: 0.8 });
+  showMenu();
+}
+
 // ---------- Qualité d'image automatique ----------
 
-// Si le téléphone peine, le jeu baisse de lui-même la finesse de l'image, puis les ombres.
 const QUALITY = [
   { pixelRatio: 2, shadows: 2048, crowdShadows: true },
   { pixelRatio: 1.5, shadows: 1024, crowdShadows: true },
@@ -805,21 +1307,21 @@ const QUALITY = [
 ];
 let quality = 0;
 function applyQuality() {
-  const level = QUALITY[quality];
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, level.pixelRatio));
-  sun.castShadow = level.shadows > 0;
-  if (level.shadows > 0 && sun.shadow.mapSize.x !== level.shadows) {
-    sun.shadow.mapSize.set(level.shadows, level.shadows);
+  const q = QUALITY[quality];
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, q.pixelRatio));
+  sun.castShadow = q.shadows > 0;
+  if (q.shadows > 0 && sun.shadow.mapSize.x !== q.shadows) {
+    sun.shadow.mapSize.set(q.shadows, q.shadows);
     sun.shadow.map?.dispose();
     sun.shadow.map = null;
   }
-  crowd.setShadows(level.crowdShadows);
+  crowd.setShadows(q.crowdShadows);
   resize();
 }
 
 const pace = { frames: 0, time: 0, slowRuns: 0, warmup: 3, before: 0, settled: false };
 function watchPace(elapsed) {
-  if (pace.settled || elapsed > 0.2 || document.hidden || !playing()) return;
+  if (pace.settled || elapsed > 0.2 || document.hidden || !fighting()) return;
   if (pace.warmup > 0) return void (pace.warmup -= elapsed);
   pace.frames += 1;
   pace.time += elapsed;
@@ -828,7 +1330,6 @@ function watchPace(elapsed) {
   pace.frames = 0;
   pace.time = 0;
   if (pace.before > 0) {
-    // Baisser la qualité n'a rien changé : la lenteur vient d'ailleurs, on revient en arrière.
     if (rate < pace.before * 1.15) {
       quality -= 1;
       pace.settled = true;
@@ -846,10 +1347,9 @@ function watchPace(elapsed) {
   }
 }
 
-// Compteur de fluidité : ajouter ?fps à la fin de l'adresse du jeu pour l'afficher.
 const fpsBox = new URLSearchParams(location.search).has('fps') ? document.createElement('div') : null;
 if (fpsBox) {
-  Object.assign(fpsBox.style, { position: 'fixed', left: '8px', bottom: '8px', padding: '4px 8px', background: 'rgba(0,0,0,0.7)', font: '12px monospace', pointerEvents: 'none' });
+  Object.assign(fpsBox.style, { position: 'fixed', left: '8px', bottom: '130px', padding: '4px 8px', background: 'rgba(0,0,0,0.7)', font: '12px monospace', pointerEvents: 'none' });
   document.body.append(fpsBox);
 }
 const fps = { frames: 0, time: 0 };
@@ -858,7 +1358,7 @@ function trackFps(elapsed) {
   fps.frames += 1;
   fps.time += elapsed;
   if (fps.time < 0.5) return;
-  fpsBox.textContent = `${Math.round(fps.frames / fps.time)} img/s · ${units.length} soldats dessinés · qualité ${QUALITY.length - quality}/${QUALITY.length}`;
+  fpsBox.textContent = `${Math.round(fps.frames / fps.time)} img/s · ${enemies.length} ennemis · qualité ${QUALITY.length - quality}/${QUALITY.length}`;
   fps.frames = 0;
   fps.time = 0;
 }
@@ -867,7 +1367,7 @@ function advance(elapsed) {
   const dt = Math.min(0.05, elapsed);
   trackFps(elapsed);
   watchPace(elapsed);
-  update(dt);
+  for (let turn = 0; turn < game.speed; turn++) update(dt);
   draw(dt);
   tickAudio();
 }
@@ -881,47 +1381,79 @@ function frame(now) {
 
 // ---------- Écran et commandes ----------
 
+// Cadre le champ de bataille entre le bandeau du haut et la barre du bas : la muraille en bas,
+// toute la largeur de la route à hauteur de l'armée, et le plus loin possible vers l'horizon.
+const fitPoints = [
+  [0, FIELD.wall + 1],
+  [-H - 0.3, FIELD.front],
+  [H + 0.3, FIELD.front],
+  [0, -24],
+];
+const probe = new THREE.Vector3();
 function resize() {
   const w = window.innerWidth;
   const h = window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  // On recule la caméra jusqu'à voir toute la largeur de la route, murets compris.
-  const halfWide = Math.atan(Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * camera.aspect);
-  cameraDistance = Math.max(11, Math.min(24, (H + 1.3) / Math.tan(halfWide)));
+  const top = 1 - (2 * 96) / h;
+  const bottom = -1 + (2 * 118) / h;
+  const tanHalf = Math.tan(THREE.MathUtils.degToRad(FOV) / 2);
+  let dist = 30;
+  cameraTarget.set(0, 0, -10);
+  for (let i = 0; i < 16; i++) {
+    camera.position.copy(cameraTarget).addScaledVector(viewDir, dist);
+    camera.lookAt(cameraTarget);
+    camera.updateMatrixWorld();
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const [x, z] of fitPoints) {
+      probe.set(x, 0, z).project(camera);
+      minX = Math.min(minX, probe.x);
+      maxX = Math.max(maxX, probe.x);
+      minY = Math.min(minY, probe.y);
+      maxY = Math.max(maxY, probe.y);
+    }
+    const grow = Math.max((maxX - minX) / 2, (maxY - minY) / (top - bottom));
+    dist *= grow;
+    cameraTarget.z += (((top + bottom) / 2 - (minY + maxY) / 2 / grow) * dist * tanHalf) / Math.cos(PITCH);
+  }
+  camera.position.copy(cameraTarget).addScaledVector(viewDir, dist);
+  camera.lookAt(cameraTarget);
+  cameraBase.copy(camera.position);
   fx.resize(renderer.domElement.height);
 }
 
 // Glisser le doigt déplace l'armée en travers de la route.
 let drag = null;
 window.addEventListener('pointerdown', (e) => {
-  if (e.target.closest('button, .scroll')) return;
+  if (e.target.closest('button, .scroll, #cards')) return;
   drag = { x: e.clientX, target: game.target };
 });
 window.addEventListener('pointermove', (e) => {
-  // Le doigt dirige l'armée dès l'annonce du niveau : le premier geste n'est pas perdu.
-  if (!drag || !(playing() || game.phase === 'intro')) return;
+  if (!drag || !(fighting() || game.phase === 'intro')) return;
   const moved = ((e.clientX - drag.x) / window.innerWidth) * ARMY.steer * 2 * H;
-  game.target = Math.max(-H + 0.5, Math.min(H - 0.5, drag.target + moved));
+  game.target = Math.max(-H + halfWidth, Math.min(H - halfWidth, drag.target + moved));
   if (Math.abs(moved) > 0.3) ui.hint.hidden = true;
 });
 for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => (drag = null));
 window.addEventListener('keydown', (e) => {
-  if (!(playing() || game.phase === 'intro')) return;
-  if (e.key === 'ArrowLeft') game.target = Math.max(-H + 0.5, game.target - 1.2);
-  if (e.key === 'ArrowRight') game.target = Math.min(H - 0.5, game.target + 1.2);
+  if (!(fighting() || game.phase === 'intro')) return;
+  if (e.key === 'ArrowLeft') game.target = Math.max(-H + halfWidth, game.target - 1.2);
+  if (e.key === 'ArrowRight') game.target = Math.min(H - halfWidth, game.target + 1.2);
 });
 
 ui.go.addEventListener('click', () => {
   blip();
-  startLevel();
+  startLevel(selected);
 });
 ui.next.addEventListener('click', () => {
   blip();
+  if (game.phase === 'won') selected = Math.min(LEVEL_COUNT, level.n + 1);
   showMenu();
 });
-
 function showMuted() {
   ui.mute.setAttribute('aria-pressed', String(isMuted()));
   ui.mute.setAttribute('aria-label', isMuted() ? 'Remettre le son' : 'Couper le son');
@@ -932,63 +1464,51 @@ ui.mute.addEventListener('click', () => {
   blip();
 });
 showMuted();
+ui.speed.addEventListener('click', () => {
+  game.speed = game.speed === 1 ? 2 : 1;
+  ui.speed.textContent = `×${game.speed}`;
+  ui.speed.setAttribute('aria-pressed', String(game.speed > 1));
+  blip(game.speed > 1 ? 780 : 520);
+});
 window.addEventListener('resize', resize);
 
 applyQuality();
 showMenu();
-// Avant la première bataille, la caméra montre le château du roi et le début de la route.
-startPreview();
 ui.loading.hidden = true;
 requestAnimationFrame(frame);
-
-// Décor affiché derrière le menu : le niveau à venir, l'armée au repos devant le château.
-function startPreview() {
-  clearLevel();
-  const level = makeLevel(save.level, save.retries[save.level] ?? 0);
-  run = {
-    level,
-    world: buildWorld(scene, level),
-    rows: level.items.filter((item) => item.kind === 'gates').map((item) => buildGates(scene, item)),
-    traps: level.items.filter((item) => item.kind === 'trap').map((item) => buildTrap(scene, item)),
-    squads: level.items.filter((item) => item.kind === 'squad' || item.kind === 'horde').map((item) => buildSquad(item, item.kind === 'horde' || item.wide)),
-    boss: buildBoss(scene, level.items.find((item) => item.kind === 'boss')),
-  };
-  run.horde = run.squads[run.squads.length - 1];
-  Object.assign(game, { count: 1 + power('recrues'), x: 0, target: 0, z: 0, speed: 0, battle: null });
-  units.length = 0;
-  syncUnits({ x: 0, z: 3 }, true);
-}
 
 // Outils de test, disponibles uniquement en développement (console du navigateur : __run).
 if (import.meta.env.DEV) {
   window.__run = {
     game,
     save,
+    enemies,
     units,
+    rows,
     get level() {
-      return run;
+      return level;
     },
     startLevel,
     showMenu,
-    scene,
-    camera,
-    renderer,
+    chooseCard,
+    castSpell,
+    spellReady,
+    halfWidth: () => halfWidth,
     // Avance la partie de `seconds` secondes d'un coup, sans dessiner ni jouer de son.
-    step(seconds, steer = null) {
+    // pilot(game) est appelé à chaque pas : il peut déplacer l'armée, choisir une carte...
+    step(seconds, pilot = null) {
       setSilent(true);
+      const wasQuiet = game.quiet;
       game.quiet = true;
-      for (let t = 0; t < seconds && (playing() || game.phase === 'intro'); t += 0.05) {
-        if (steer) game.target = steer();
+      for (let t = 0; t < seconds && game.phase !== 'won' && game.phase !== 'lost' && game.phase !== 'menu'; t += 0.05) {
+        if (pilot) pilot();
         update(0.05);
       }
-      game.quiet = false;
+      game.quiet = wasQuiet;
       setSilent(false);
     },
     frame: (seconds = 1 / 60) => advance(seconds),
-    setCount(n) {
-      game.count = n;
-      syncUnits();
-    },
+    gateLook,
   };
   import('./simulate.js').then((module) => module.installSimulator(window.__run));
 }

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#1d160d" />
-    <meta name="description" content="Rassemble ton armée sur la route et repousse les morts du roi liche Morvaïn." />
+    <meta name="description" content="Tiens la route devant la muraille de Hautval face aux armées du roi liche Morvaïn." />
     <!-- Permet d'installer le jeu sur l'écran d'accueil du téléphone, en plein écran -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" href="/icons/icone-192.png" />
@@ -12,8 +12,8 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Marche du Roi" />
-    <title>La Marche du Roi</title>
+    <meta name="apple-mobile-web-app-title" content="Dernier Rempart" />
+    <title>Le Dernier Rempart</title>
   </head>
   <body>
     <canvas id="game"></canvas>
@@ -22,8 +22,17 @@
 
     <header id="hud">
       <div class="chip" id="where">
-        <span class="label" id="level-label">Niveau 1</span>
-        <span class="value small" id="region-label"></span>
+        <span class="label" id="level-label">Hautval</span>
+        <span class="value small" id="wave-label"></span>
+      </div>
+      <div class="chip" id="wall">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#d3cec2" stroke="#4a4234" stroke-width="1.4" d="M3 21V8h3V5h3v3h2V5h2v3h2V5h3v3h3v13h-7v-5a2 2 0 0 0-4 0v5z" />
+        </svg>
+        <span class="wall-text">
+          <span class="label">Muraille <b id="wall-value">100</b></span>
+          <span class="wall-bar"><span id="wall-fill"></span></span>
+        </span>
       </div>
       <div class="chip" id="purse">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -32,32 +41,67 @@
         </svg>
         <span id="gold" class="value">0</span>
       </div>
-      <button id="mute" type="button" aria-label="Couper le son" aria-pressed="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path class="speaker" d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z" />
-          <path class="waves" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" />
-          <path class="cross" d="M15.5 9.5l5 5M20.5 9.5l-5 5" />
-        </svg>
-      </button>
     </header>
-    <div id="progress" hidden><span id="progress-fill"></span><span id="progress-flag"></span></div>
+    <button id="mute" type="button" aria-label="Couper le son" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path class="speaker" d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z" />
+        <path class="waves" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" />
+        <path class="cross" d="M15.5 9.5l5 5M20.5 9.5l-5 5" />
+      </svg>
+    </button>
+    <button id="speed" type="button" aria-label="Accélérer le jeu" aria-pressed="false">×1</button>
+    <p id="preview" hidden></p>
 
-    <!-- Nombres qui suivent les troupes à l'écran : taille de l'armée, des troupes ennemies, vie du chef -->
+    <!-- Nombres qui suivent les troupes à l'écran : taille de l'armée, vie des chefs -->
     <div id="badges"></div>
 
-    <p id="hint" hidden>Glisse le doigt à gauche ou à droite pour choisir ta porte</p>
+    <p id="hint" hidden>Glisse le doigt pour placer ton armée face aux ennemis</p>
     <div id="toast" hidden></div>
     <div id="banner"><span id="banner-title"></span><span id="banner-sub"></span></div>
 
+    <!-- Barre du bas : composition de l'armée et sorts -->
+    <footer id="dock" hidden>
+      <div id="army">
+        <span class="troop" title="Chevaliers">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M15 5h4v4M7 15l2 2M4 20l2-2" /></svg>
+          <b id="army-chevalier">0</b>
+        </span>
+        <span class="troop" title="Archers">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3c7 3 7 15 0 18M6 3v18M4 12h16M17 9l3 3-3 3" /></svg>
+          <b id="army-archer">0</b>
+        </span>
+        <span class="troop" title="Mages">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 21 15 9M14 4l1.5 2.5L18 8l-2.5 1.5L14 12l-1.5-2.5L10 8l2.5-1.5z" /></svg>
+          <b id="army-mage">0</b>
+        </span>
+      </div>
+      <div id="spells"></div>
+    </footer>
+
+    <!-- Choix d'une faveur entre deux vagues -->
+    <div id="cards" hidden>
+      <div class="scroll">
+        <p class="overline">La vague est repoussée</p>
+        <h1>Choisis une faveur</h1>
+        <div id="card-list"></div>
+      </div>
+    </div>
+
     <div id="menu" hidden>
       <div class="scroll">
-        <p class="overline">La Marche du Roi</p>
-        <h1 id="menu-title">Le Pont de Brumeval</h1>
+        <p class="overline">Le Dernier Rempart</p>
+        <h1>Hautval</h1>
         <p class="rule"><span></span></p>
-        <p id="menu-text"></p>
-        <button id="go" type="button">À l'attaque !</button>
-        <p class="section">Améliorations</p>
-        <div id="upgrades"></div>
+        <p id="menu-gold" class="reward"></p>
+        <div id="regions"></div>
+        <div id="detail">
+          <h2 id="detail-title"></h2>
+          <p id="detail-text"></p>
+          <p id="detail-note"></p>
+          <button id="go" type="button">Défendre !</button>
+        </div>
+        <p class="section">Le château</p>
+        <div id="buildings"></div>
         <p id="story" class="story"></p>
       </div>
     </div>
@@ -65,13 +109,14 @@
     <div id="end" hidden>
       <div class="scroll">
         <h1 id="end-title"></h1>
+        <p id="end-stars"></p>
         <p id="end-text"></p>
         <p id="end-gold" class="reward"></p>
         <button id="next" type="button">Continuer</button>
       </div>
     </div>
 
-    <div id="loading">Rassemblement des troupes…</div>
+    <div id="loading">Les défenseurs prennent position…</div>
 
     <script type="module" src="/src/main.js"></script>
   </body>
