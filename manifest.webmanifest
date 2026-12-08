@@ -1,0 +1,24 @@
+{
+  "name": "Le Dernier Rempart",
+  "short_name": "Dernier Rempart",
+  "description": "Tiens la route devant la muraille de Hautval face aux armées du roi liche Morvaïn.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#1d160d",
+  "theme_color": "#1d160d",
+  "icons": [
+    {
+      "src": "icons/icone-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icone-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
