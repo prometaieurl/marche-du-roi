@@ -4,17 +4,20 @@
 
 // Champ de bataille. half : demi-largeur de la route. spawn : où apparaissent ennemis et portes.
 // front : ligne de l'armée. wall : pied de la muraille.
-export const FIELD = { half: 4.2, spawn: -32, front: 0, wall: 8.6 };
+export const FIELD = { half: 3.7, spawn: -32, front: 0, wall: 8.6 };
 
 // Les tirs (soldats, tours) ne visent que les ennemis déjà visibles à l'écran, au moins à
 // SIGHT_MARGIN cases sous le haut de la vue : on les voit toujours arriver.
+// ENGAGE : de toute façon, personne ne tire plus loin que cette ligne (on voit les ennemis
+// arriver de loin, la bataille commence à mi-chemin).
 export const SIGHT_MARGIN = 3;
+export const ENGAGE = -21;
 
 // Armée. spacing : écart entre deux soldats. maxCols : soldats de front, au plus (la troupe
 // couvre alors à peu près la moitié de la route : l'autre moitié reste ouverte).
 // shown : soldats dessinés au plus. steer : sensibilité du doigt. speed : vitesse de
 // déplacement en travers de la route.
-export const ARMY = { spacing: 0.42, maxCols: 9, shown: 150, steer: 1.6, speed: 9 };
+export const ARMY = { spacing: 0.42, maxCols: 8, shown: 150, steer: 1.6, speed: 9 };
 
 // Soldats. hp : coups encaissés. dps : dégâts par seconde au corps à corps. fire : secondes
 // entre deux tirs. damage : dégâts d'un tir. splash : rayon de l'explosion (mages).
@@ -191,7 +194,7 @@ export const REWARD = { base: 40, perLevel: 14 };
 // Difficulté générale : multiplie la taille des vagues et la résistance des ennemis.
 // Réglée avec les joueurs simulés (src/simulate.js) : un joueur moyen gagne environ trois
 // niveaux sur quatre du premier coup, un débutant environ deux sur trois (avec les tours).
-export const DIFFICULTY = { waves: 2.3, hp: 1.5 };
+export const DIFFICULTY = { waves: 2.85, hp: 1.65 };
 
 // ---------- Histoire et campagne ----------
 
@@ -280,7 +283,7 @@ export function makeLevel(n, retries = 0) {
       const kind = newest.length && rand() < 0.3 ? newest[Math.floor(rand() * newest.length)] : kinds[Math.floor(rand() * kinds.length)];
       const def = ENEMIES[kind];
       const count = Math.max(1, Math.min(Math.round(budget / def.cost), def.cost >= 4 ? between(rand, 1, 3) : def.cost >= 2.5 ? between(rand, 1, 4) : between(rand, 3, 9)));
-      events.push({ type: 'group', kind, count, lane: [-2.8, 0, 2.8][Math.floor(rand() * 3)], at: time, gap: def.speed > 2.5 ? 0.25 : 0.45 });
+      events.push({ type: 'group', kind, count, lane: [-2.4, 0, 2.4][Math.floor(rand() * 3)], at: time, gap: def.speed > 2.5 ? 0.25 : 0.45 });
       budget -= count * def.cost;
       // Les groupes se chevauchent : plusieurs voies sont attaquées en même temps.
       time += 1.2 + rand() * 2.2 + count * 0.15;
@@ -297,7 +300,7 @@ export function makeLevel(n, retries = 0) {
       bosses.push(kind);
     } else if (!(n === 1 && w === 0)) {
       const kind = minis[(n * 3 + w) % minis.length];
-      events.push({ type: 'boss', kind, big: false, lane: [-2, 0, 2][Math.floor(rand() * 3)], at: length * 0.4 });
+      events.push({ type: 'boss', kind, big: false, lane: [-1.8, 0, 1.8][Math.floor(rand() * 3)], at: length * 0.4 });
       chiefs.push(kind);
     }
     // Rangées de portes pendant la vague : il faut choisir sous la pression de l'ennemi.

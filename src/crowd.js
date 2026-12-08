@@ -118,7 +118,8 @@ function bakeClip(character, geometry, clipName, frames) {
 // specs : type -> { character, capacity, triangles, clips: { nom: [animation, images] } }.
 // Renvoie un objet pour dessiner la foule image après image :
 //   begin()  avant de placer les personnages,
-//   put(type, clip, x, y, z, yaw, time, scale)  pour chacun (time : où il en est de l'animation),
+//   put(type, clip, x, y, z, yaw, time, scale, tint)  pour chacun (time : où il en est de
+//      l'animation ; yaw : angle autour de la verticale, ou une rotation complète),
 //   end()  une fois tout le monde placé.
 export async function createCrowd(scene, specs) {
   const types = {};
@@ -162,7 +163,9 @@ export async function createCrowd(scene, specs) {
       const slot = clip.used[frame];
       if (slot >= mesh.instanceMatrix.count) return; // plus de place : il n'est pas dessiné
       clip.used[frame] = slot + 1;
-      matrix.compose(place.set(x, y, z), turn.setFromAxisAngle(up, yaw), size.setScalar(scale));
+      if (yaw.isQuaternion) turn.copy(yaw);
+      else turn.setFromAxisAngle(up, yaw);
+      matrix.compose(place.set(x, y, z), turn, size.setScalar(scale));
       mesh.setMatrixAt(slot, matrix);
       mesh.setColorAt(slot, tint);
     },

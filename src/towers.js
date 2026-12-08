@@ -7,7 +7,7 @@ import { FIELD, TOWERS, SLOTS, TOWER_SELL } from './config.js';
 import { models } from './assets.js';
 
 const H = FIELD.half;
-const VALLEY = -1.4; // hauteur de la vallée (voir world.js)
+const DEPTH = 34; // les bastions sont des tours qui montent du fond du gouffre (voir world.js)
 export const BASTION_X = H + 1.3; // distance des bastions au milieu de la route
 const SCALE = 0.95;
 const MAX_STONES = 24;
@@ -19,16 +19,23 @@ const wood = new THREE.MeshLambertMaterial({ color: 0x7a5230 });
 const darkWood = new THREE.MeshLambertMaterial({ color: 0x4e3420 });
 const iron = new THREE.MeshLambertMaterial({ color: 0x5b5f66 });
 
-// Bastion : une tour de pierre basse, crénelée, qui monte de la vallée au niveau de la route.
-const bastionGeometry = (() => {
-  const height = -VALLEY + 0.14;
-  const parts = [new THREE.CylinderGeometry(1.08, 1.25, height, 10).translate(0, VALLEY + height / 2, 0)];
+// Bastion : une haute colonne de pierre crénelée qui monte du gouffre jusqu'au niveau de la
+// chaussée, reliée au parapet par une petite passerelle (côté -1 : à gauche, 1 : à droite).
+function bastionGeometry(side) {
+  const parts = [
+    new THREE.CylinderGeometry(1.08, 0.8, DEPTH, 10, 1, true).translate(0, 0.14 - DEPTH / 2, 0),
+    new THREE.CylinderGeometry(1.08, 1.08, 0.01, 10).translate(0, 0.14, 0),
+    new THREE.CylinderGeometry(1.22, 1.05, 0.5, 10).translate(0, -0.2, 0),
+    new THREE.BoxGeometry(BASTION_X - H, 0.3, 0.9).translate((-side * (BASTION_X - H)) / 2, -0.01, 0),
+  ];
   for (let i = 0; i < 10; i++) {
     const angle = (i / 10) * Math.PI * 2;
+    if (Math.cos(angle) * -side > 0.8) continue; // l'entrée, du côté de la passerelle
     parts.push(new THREE.BoxGeometry(0.26, 0.22, 0.2).rotateY(-angle).translate(Math.cos(angle) * 0.98, 0.25, Math.sin(angle) * 0.98));
   }
   return mergeGeometries(parts.map((p) => p.toNonIndexed()));
-})();
+}
+const bastionShapes = { [-1]: bastionGeometry(-1), 1: bastionGeometry(1) };
 const ringGeometry = new THREE.RingGeometry(0.5, 0.7, 32).rotateX(-Math.PI / 2);
 const frostGeometry = new THREE.RingGeometry(0.85, 1, 48).rotateX(-Math.PI / 2);
 
@@ -94,7 +101,7 @@ function makeTower(type, level) {
 export function createTowers({ scene, fx, enemies, hurt, inSight, power, fireArrow, play, quiet }) {
   const slots = SLOTS.map(([side, z], index) => {
     const x = side * BASTION_X;
-    const bastion = new THREE.Mesh(bastionGeometry, stone);
+    const bastion = new THREE.Mesh(bastionShapes[side], stone);
     bastion.position.set(x, 0, z);
     bastion.castShadow = bastion.receiveShadow = true;
     const ring = new THREE.Mesh(ringGeometry, new THREE.MeshBasicMaterial({ color: 0xffd86a, transparent: true, opacity: 0.5, depthWrite: false, toneMapped: false }));
@@ -239,7 +246,7 @@ export function createTowers({ scene, fx, enemies, hurt, inSight, power, fireArr
         stoneShot.t += dt / stoneShot.duration;
         if (stoneShot.t < 1) continue;
         stones.splice(i, 1);
-        for (const e of [...enemies]) if ((e.x - stoneShot.to.x) ** 2 + (e.z - stoneShot.to.z) ** 2 <= stoneShot.splash ** 2) hurt(e, stoneShot.damage, { magic: true });
+        for (const e of [...enemies]) if ((e.x - stoneShot.to.x) ** 2 + (e.z - stoneShot.to.z) ** 2 <= stoneShot.splash ** 2) hurt(e, stoneShot.damage, { magic: true, from: stoneShot.to });
         if (!quiet()) {
           fx.burst(stoneShot.to, 16, { hue: 0x7d7468, from: 0.3, to: 0.9, life: 0.8, speed: 2.4, up: 1.6, drag: 2.5, alpha: 0.7, spread: 0.6 });
           fx.shake(0.15);

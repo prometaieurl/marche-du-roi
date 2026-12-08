@@ -6,7 +6,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import './style.css';
 import {
-  FIELD, SIGHT_MARGIN, ARMY, SOLDIERS, SOLDIER_TYPES, CAPTAIN, ENEMIES, MINIBOSSES, BOSSES, bossGrowth, WALL, GARRISON, GATES, SPELLS, SPELL_SLOTS, TOWERS, LOOT, lootPerCost, CARDS, BUILDINGS,
+  FIELD, SIGHT_MARGIN, ENGAGE, ARMY, SOLDIERS, SOLDIER_TYPES, CAPTAIN, ENEMIES, MINIBOSSES, BOSSES, bossGrowth, WALL, GARRISON, GATES, SPELLS, SPELL_SLOTS, TOWERS, LOOT, lootPerCost, CARDS, BUILDINGS,
   buildingCost, REWARD, STORY, REGIONS, LEVEL_COUNT, regionOf, makeLevel, hpScale,
 } from './config.js';
 import { loadAssets, characters } from './assets.js';
@@ -24,7 +24,7 @@ const ui = Object.fromEntries(
   [
     'game', 'level-label', 'wave-label', 'wall-fill', 'wall-value', 'gold', 'mute', 'speed', 'preview', 'badges', 'hint', 'toast', 'banner', 'banner-title',
     'banner-sub', 'flash', 'dock', 'army-chevalier', 'army-archer', 'army-mage', 'loot', 'spells', 'cards', 'card-list', 'menu', 'regions', 'detail-title', 'detail-text',
-    'detail-note', 'go', 'loadout', 'buildings', 'story', 'menu-gold', 'end', 'end-title', 'end-stars', 'end-text', 'end-gold', 'next', 'loading', 'slots', 'tower-menu',
+    'detail-note', 'go', 'loadout', 'buildings', 'story', 'menu-gold', 'end', 'end-title', 'end-stars', 'end-text', 'end-gold', 'next', 'loading', 'slots', 'tower-menu', 'streak',
   ].map((id) => [id.replace(/-(\w)/g, (_, c) => c.toUpperCase()), $(id)]),
 );
 
@@ -59,7 +59,6 @@ const levelOpen = (n) => n <= save.level && n <= LEVEL_COUNT && regionOpen(regio
 
 // ---------- Scène, caméra, lumières ----------
 
-const SKY = 0xbcd6e0;
 const renderer = new THREE.WebGLRenderer({ canvas: ui.game, antialias: true, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -67,17 +66,18 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(SKY);
-scene.fog = new THREE.Fog(SKY, 40, 78);
 
-const FOV = 48;
-const PITCH = THREE.MathUtils.degToRad(40);
+// La caméra regarde la chaussée depuis l'arrière de la muraille, assez bas pour qu'on sente
+// le vide de chaque côté ; elle suit un peu l'armée et s'anime aux grands moments.
+const FOV = 56;
+const PITCH = THREE.MathUtils.degToRad(33);
 const viewDir = new THREE.Vector3(0, Math.sin(PITCH), Math.cos(PITCH));
-const camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 120);
+const camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 220);
 const cameraTarget = new THREE.Vector3(0, 0, -10);
 const cameraBase = new THREE.Vector3();
 
-scene.add(new THREE.HemisphereLight(0xdcebff, 0x6f7c48, 1.35));
+const hemi = new THREE.HemisphereLight(0xdcebff, 0x6f7c48, 1.35);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffe2b8, 2.9);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -95,8 +95,24 @@ try {
   throw error;
 }
 
-const world = buildWorld(scene);
 const fx = createFx(scene, camera);
+
+// Le décor change avec la région : nuages, marais ou lave au fond du gouffre.
+let world = null;
+let worldRegion = -1;
+function setRegion(region) {
+  if (region === worldRegion) return;
+  world?.dispose();
+  world = buildWorld(scene, region);
+  worldRegion = region;
+  const { hemi: [sky, ground, strength], sun: [light, power] } = world.theme;
+  hemi.color.set(sky);
+  hemi.groundColor.set(ground);
+  hemi.intensity = strength;
+  sun.color.set(light);
+  sun.intensity = power;
+}
+setRegion(0);
 
 // Foules : les soldats et chaque sorte d'ennemi, animés et dessinés en lot.
 const crowdSpecs = {
@@ -215,6 +231,8 @@ const game = {
   sightZ: -24,
   chained: 0,
   blessed: 0,
+  streak: 0,
+  streakTimer: 0,
 };
 const enemies = [];
 const fallen = []; // chefs abattus, le temps de leur chute : { model, life }
@@ -442,6 +460,7 @@ function spawnEnemy(kind, x, z, { raised = false, chief = null } = {}) {
       banner(def.name, enemy.big ? 'Un grand chef de Morvaïn !' : 'Un petit chef mène la troupe');
       play('horn', { rate: enemy.big ? 0.7 : 0.92, vary: 0 });
       fx.shake(enemy.big ? 0.45 : 0.2);
+      kick(enemy.big ? 0.9 : 0.45);
     }
   }
   enemies.push(enemy);
@@ -467,11 +486,15 @@ function killEnemy(enemy) {
     enemy.model.show('death');
     fallen.push({ model: enemy.model, life: 2.5 });
   }
+  countStreak();
   if (game.quiet) return;
+  if (!enemy.boss) throwBody(enemy);
   fx.burst({ x: enemy.x, y: enemy.height * 0.5, z: enemy.z }, enemy.boss ? 30 : 6, { hue: enemy.def.pack === 'heroes' ? 0xb46a5a : 0xefe8d4, from: 0.14, to: enemy.boss ? 1 : 0.4, life: 0.55, speed: enemy.boss ? 2.6 : 1.3, up: 1, drag: 2.5, alpha: 0.7, spread: 0.3 });
   play(enemy.def.pack === 'heroes' ? 'fall' : 'bones', { vary: 0.18, volume: 0.6 });
   if (enemy.boss) {
     fx.shake(enemy.big ? 0.8 : 0.4);
+    kick(enemy.big ? 0.8 : 0.4);
+    if (enemy.big) view.slow = 0.9;
     play('impact', { rate: 0.7, vary: 0 });
     play('coins', { volume: 0.8 });
     fx.floatText({ x: enemy.x, y: enemy.height + 0.6, z: enemy.z }, `+${Math.round(worth * lootPerCost(game.level.n))} butin`, '#ffd86a');
@@ -480,8 +503,10 @@ function killEnemy(enemy) {
 
 // Blesse un ennemi. arrow : flèche ou carreau (l'esquive, le bouclier et l'aura du capitaine
 // comptent). magic : sort, boule de feu, pierre (atteint les fantômes, ignore les boucliers).
-function hurt(enemy, damage, { arrow = false, quiet = false } = {}) {
+// from : centre d'une explosion, qui projette le corps au loin s'il tombe.
+function hurt(enemy, damage, { arrow = false, quiet = false, from = null } = {}) {
   if (!enemy.alive) return;
+  if (from) enemy.blown = from;
   if (arrow) {
     if (enemy.def.dodge && Math.random() < enemy.def.dodge) return;
     if (enemy.def.shield) damage *= enemy.def.shield;
@@ -738,6 +763,74 @@ function damageWall(amount) {
   if (game.wallHp <= 0) defeat();
 }
 
+// ---------- Corps projetés, séries ----------
+
+// Un ennemi abattu est projeté en arrière (ou loin d'une explosion) ; s'il quitte la chaussée,
+// il tombe dans le vide en tournoyant.
+const corpses = []; // { kind, x, y, z, vx, vy, vz, ax, az, angle, spin, landed, life, scale, phase }
+const MAX_CORPSES = 70;
+const tumble = new THREE.Quaternion();
+const tumbleAxis = new THREE.Vector3();
+
+function throwBody(enemy) {
+  if (corpses.length >= MAX_CORPSES) corpses.shift();
+  let vx = (Math.random() - 0.5) * 2;
+  let vz = -1.5 - Math.random() * 2;
+  let vy = 2.5 + Math.random() * 1.5;
+  if (enemy.blown) {
+    const dx = enemy.x - enemy.blown.x;
+    const dz = enemy.z - enemy.blown.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const force = 4 + Math.random() * 3;
+    vx = (dx / d) * force + (Math.random() - 0.5);
+    vz = (dz / d) * force;
+    vy = 4 + Math.random() * 2;
+  }
+  // Près du bord, ils basculent volontiers par-dessus le parapet.
+  if (Math.abs(enemy.x) > H - 1.4) vx += Math.sign(enemy.x) * (1 + Math.random() * 2);
+  const length = Math.hypot(vx, vz) || 1;
+  corpses.push({ kind: enemy.kind, x: enemy.x, y: 0.05, z: enemy.z, vx, vy, vz, ax: vz / length, az: -vx / length, angle: 0, spin: 5 + Math.random() * 6, landed: false, life: 1, scale: enemy.def.scale, phase: enemy.phase });
+}
+
+function moveCorpses(dt) {
+  for (let i = corpses.length - 1; i >= 0; i--) {
+    const c = corpses[i];
+    if (c.landed) {
+      // Couché sur les pavés, il s'efface.
+      c.life -= dt * 1.4;
+      c.y -= dt * 0.4;
+      if (c.life <= 0) corpses.splice(i, 1);
+      continue;
+    }
+    c.vy -= 16 * dt;
+    c.x += c.vx * dt;
+    c.y += c.vy * dt;
+    c.z += c.vz * dt;
+    const onRoad = Math.abs(c.x) < H + 0.3 && c.z < FIELD.wall + 0.3;
+    if (onRoad && c.y <= 0 && c.vy < 0) {
+      c.y = 0;
+      c.landed = true;
+      c.angle = Math.PI / 2;
+    } else c.angle += c.spin * dt;
+    if (c.y < -20) corpses.splice(i, 1);
+  }
+}
+
+// Série : des ennemis abattus coup sur coup (moins de 2 secondes entre deux). Tous les 25, une
+// prime de butin.
+const STREAK_NAMES = { 25: 'Carnage !', 50: 'Massacre !', 75: 'Hécatombe !', 100: 'Légende !' };
+function countStreak() {
+  game.streak = game.streakTimer > 0 ? game.streak + 1 : 1;
+  game.streakTimer = 2;
+  if (game.streak % 25 !== 0) return;
+  const bonus = Math.round(8 + 2 * game.level.n);
+  game.loot += bonus;
+  if (game.quiet) return;
+  toast(`${STREAK_NAMES[game.streak] ?? 'Légende !'} +${bonus} butin`);
+  play('coins', { volume: 1.1 });
+  kick(0.3);
+}
+
 // ---------- Tirs de l'armée ----------
 
 const archerRate = () => SOLDIERS.archer.fire / game.mods.archerRate;
@@ -908,7 +1001,7 @@ function flyArrows(dt) {
       if (!game.quiet) fx.burst({ x: ball.to.x, y: 0.4, z: ball.to.z }, 16, { hue: 0xb36bff, from: 0.35, to: 0.05, life: 0.6, speed: 2.6, up: 1.4, lit: 1, spread: 0.5 });
       continue;
     }
-    for (const e of [...enemies]) if (inSight(e) && (e.x - ball.to.x) ** 2 + (e.z - ball.to.z) ** 2 <= ball.splash ** 2) hurt(e, ball.damage);
+    for (const e of [...enemies]) if (inSight(e) && (e.x - ball.to.x) ** 2 + (e.z - ball.to.z) ** 2 <= ball.splash ** 2) hurt(e, ball.damage, { from: ball.to });
     if (!game.quiet) {
       fx.burst({ x: ball.to.x, y: 0.3, z: ball.to.z }, 12, { hue: 0xff8a3a, from: 0.3, to: 0.05, life: 0.5, speed: 2.2, up: 1.4, lit: 1, spread: 0.3 });
       play('impact', { volume: 0.3, rate: 1.3 });
@@ -1040,6 +1133,9 @@ function applyGate(gate, index) {
   if (game.quiet) return text;
   fx.floatText({ x: at.x, y: 2.8, z: at.z - 1 }, text, good ? '#bfe0ff' : '#ffb9a3');
   fx.burst({ x: at.x, y: 1, z: at.z }, 18, { hue: good ? 0x8fc4ff : 0xff7a5c, from: 0.2, to: 0.05, life: 0.7, speed: 2.2, up: 1.6, lit: 1, spread: 1.2 });
+  fx.burst({ x: at.x, y: 2, z: at.z }, 14, { hue: 0x8a5a30, from: 0.16, to: 0.1, life: 0.9, speed: 3, up: 2.2, gravity: 9, alpha: 1, spread: 1.4 });
+  kick(0.25);
+  bumpArmy = good;
   play(good ? 'ready' : 'fall');
   if (!good && soldierCount() < SOLDIER_TYPES.reduce((s, t) => s + before[t], 0)) flash('red');
   return text;
@@ -1176,6 +1272,7 @@ function clearBattle() {
   rows.length = 0;
   arrows.length = 0;
   fireballs.length = 0;
+  corpses.length = 0;
   spells.clear();
   towers.clear();
   closeTowerMenu();
@@ -1185,6 +1282,7 @@ function clearBattle() {
 // withScreens : false pour les parties simulées (pas d'écrans ni d'annonces).
 function startLevel(n, withScreens = true) {
   clearBattle();
+  setRegion(regionOf(n));
   level = makeLevel(n, save.retries[n] ?? 0);
   const wallMax = WALL.hp * (1 + WALL.perLevel * (n - 1)) * (1 + 0.15 * built('muraille'));
   Object.assign(game, {
@@ -1206,9 +1304,11 @@ function startLevel(n, withScreens = true) {
     kills: 0,
     chained: 0,
     blessed: 0,
+    streak: 0,
+    streakTimer: 0,
     garrisonTimer: GARRISON.every,
     phase: 'intro',
-    timer: withScreens ? 2 : 0,
+    timer: withScreens ? 2.6 : 0,
     reward: 0,
   });
   for (const type of SOLDIER_TYPES) units[type].length = 0;
@@ -1224,6 +1324,8 @@ function startLevel(n, withScreens = true) {
   ui.hint.hidden = n > 1;
   banner(`Niveau ${n}`, level.region);
   play('horn', { vary: 0.02 });
+  view.intro = 1;
+  view.outro = 0;
 }
 
 // Une vague : ses ennemis, ses chefs et ses rangées de portes arrivent chacun à son heure.
@@ -1246,6 +1348,7 @@ function startWave(w) {
   ui.preview.hidden = false;
   banner(w === level.waves.length - 1 ? 'Dernière vague' : `Vague ${w + 1}`);
   play('horn', { vary: 0.02 });
+  kick(0.35);
 }
 
 function updatePhase(dt) {
@@ -1354,6 +1457,9 @@ function update(dt) {
   towers.update(dt);
   flyArrows(dt);
   spells.update(dt);
+  moveCorpses(dt);
+  game.streakTimer = Math.max(0, game.streakTimer - dt);
+  if (game.streakTimer === 0) game.streak = 0;
   if (game.armyDamage > 0) resolveArmyDamage();
   garrison(dt);
 }
@@ -1407,6 +1513,10 @@ function draw(dt) {
     const time = e.stun > 0 ? e.phase : game.clock * (clip === 'walk' ? e.def.walkSpeed * game.speedFactor * e.haste : 1) + e.phase;
     const tint = e.frozen > 0 ? TINT.frozen : e.flash > 0.3 ? TINT.hit : e.chill > 0 ? TINT.chilled : TINT.plain;
     crowd.put(e.kind, clip, e.x, 0, e.z, 0, time, e.def.scale * (1 + 0.12 * e.flash), tint);
+  }
+  for (const c of corpses) {
+    tumble.setFromAxisAngle(tumbleAxis.set(c.ax, 0, c.az), c.angle);
+    crowd.put(c.kind, 'idle', c.x, c.y, c.z, tumble, c.phase, c.scale * (c.landed ? 0.4 + 0.6 * c.life : 1), TINT.plain);
   }
   crowd.end();
   for (const e of enemies) if (e.boss && e.stun === 0) e.model.update(dt * game.speed);
@@ -1462,9 +1572,11 @@ function draw(dt) {
   wallHit = Math.max(0, wallHit - dt * 3);
   world.rampart.material.color.setRGB(1, 1 - 0.45 * wallHit, 1 - 0.45 * wallHit);
 
-  camera.position.copy(cameraBase).add(fx.cameraOffset());
+  world.update(dt, fx, game.clock);
+  placeCamera(dt);
   fx.update(dt);
   showBadges();
+  showStreak();
   showSlots();
   showDock();
   if (level) showHud();
@@ -1498,10 +1610,27 @@ function placeBadge(index, x, y, z, html, kind) {
   }
 }
 
+let bumpArmy = false;
+let streakShown = 0;
+function showStreak() {
+  const streak = fighting() ? game.streak : 0;
+  if (streak === streakShown) return;
+  ui.streak.hidden = streak < 8;
+  if (streak >= 8) {
+    ui.streak.innerHTML = `Série <b>×${streak}</b>`;
+    if (streak % 5 === 0 || streak < streakShown) ui.streak.animate([{ scale: 1.35 }, { scale: 1 }], { duration: 300, easing: 'ease-out' });
+  }
+  streakShown = streak;
+}
+
 function showBadges() {
   let used = 0;
   if (level && game.phase !== 'menu') {
     placeBadge(used++, game.x, 2.3, FIELD.front + 0.5, String(Math.round(soldierCount())), '');
+    if (bumpArmy) {
+      bumpArmy = false;
+      badgePool[0].element.animate([{ scale: 1.7 }, { scale: 1 }], { duration: 380, easing: 'ease-out' });
+    }
     for (const e of enemies) {
       if (!e.boss || !inSight(e)) continue;
       const life = Math.max(0, e.hp / e.maxHp) * 100;
@@ -1686,6 +1815,7 @@ function showMenu() {
   selected = Math.min(selected, LEVEL_COUNT);
   if (!levelOpen(selected)) selected = Math.max(1, Math.min(save.level, LEVEL_COUNT));
   while (selected > 1 && !levelOpen(selected)) selected -= 1;
+  setRegion(regionOf(selected));
   ui.story.textContent = STORY;
   ui.menuGold.innerHTML = `<i class="coin"></i> ${save.gold.toLocaleString('fr-FR')} or · ${totalStars()} ★`;
   ui.gold.textContent = save.gold.toLocaleString('fr-FR');
@@ -1870,7 +2000,9 @@ function trackFps(elapsed) {
 }
 
 function advance(elapsed) {
-  const dt = Math.min(0.05, elapsed);
+  // Ralenti : quelques instants au ralenti quand un grand chef tombe.
+  view.slow = Math.max(0, view.slow - elapsed);
+  const dt = Math.min(0.05, elapsed) * (view.slow > 0 ? 0.3 : 1);
   trackFps(elapsed);
   watchPace(elapsed);
   for (let turn = 0; turn < game.speed; turn++) update(dt);
@@ -1885,14 +2017,49 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+// ---------- Caméra vivante ----------
+
+// follow : décalage pour suivre l'armée. intro : 1 au début d'un niveau (la caméra plonge vers
+// la chaussée), 0 ensuite. kick : petit coup de zoom aux grands moments. slow : secondes de
+// ralenti restantes. outro : la caméra s'élève à la fin de la bataille.
+const view = { follow: 0, intro: 0, kick: 0, slow: 0, outro: 0 };
+const cameraLook = new THREE.Vector3();
+const lookAt = new THREE.Vector3();
+const smooth = (t) => t * t * (3 - 2 * t);
+function kick(amount) {
+  view.kick = Math.min(1, Math.max(view.kick, amount));
+}
+
+function placeCamera(dt) {
+  const fightingNow = fighting() || game.phase === 'intro';
+  view.follow += ((fightingNow ? game.x * 0.15 : 0) - view.follow) * Math.min(1, dt * 3);
+  view.intro = Math.max(0, view.intro - dt / 2.4);
+  view.kick = Math.max(0, view.kick - dt * 2.2);
+  view.outro = game.phase === 'won' || game.phase === 'lost' ? Math.min(1, view.outro + dt / 2.4) : 0;
+  const swoop = smooth(view.intro);
+  const rise = smooth(view.outro);
+  camera.position.copy(cameraBase);
+  lookAt.copy(cameraLook);
+  camera.position.x += view.follow + swoop * 7;
+  lookAt.x += view.follow;
+  // L'arrivée : de haut et de loin, la caméra plonge vers la muraille.
+  camera.position.y += swoop * 16 + rise * 5;
+  camera.position.z += swoop * 12 + rise * 4;
+  lookAt.z -= swoop * 10;
+  camera.position.lerp(lookAt, 0.1 * smooth(view.kick));
+  camera.position.add(fx.cameraOffset());
+  camera.lookAt(lookAt);
+}
+
 // ---------- Écran et commandes ----------
 
 // Cadre le champ de bataille entre le bandeau du haut et la barre du bas : la muraille en bas,
 // toute la largeur de la route à hauteur de l'armée, et le plus loin possible vers l'horizon.
 const fitPoints = [
-  [0, FIELD.wall + 1],
-  [-H - 0.3, FIELD.front],
-  [H + 0.3, FIELD.front],
+  [0, FIELD.wall + 0.4],
+  // On laisse voir le vide de chaque côté de la chaussée.
+  [-H - 1.7, FIELD.front],
+  [H + 1.7, FIELD.front],
   [0, -24],
 ];
 const probe = new THREE.Vector3();
@@ -1930,12 +2097,13 @@ function resize() {
   camera.lookAt(cameraTarget);
   camera.updateMatrixWorld();
   cameraBase.copy(camera.position);
+  cameraLook.copy(cameraTarget);
   fx.resize(renderer.domElement.height);
   // Ligne de vue : le point de la route visible tout en haut de l'écran, sous le bandeau et
   // l'annonce de la vague. Les ennemis plus loin que cette ligne (plus SIGHT_MARGIN) ne sont
   // pas encore visés : on les voit toujours arriver.
   probe.set(0, 1 - (2 * 122) / h, 0.5).unproject(camera).sub(camera.position);
-  if (probe.y < 0) game.sightZ = camera.position.z + (probe.z * -camera.position.y) / probe.y + SIGHT_MARGIN;
+  if (probe.y < 0) game.sightZ = Math.max(ENGAGE, camera.position.z + (probe.z * -camera.position.y) / probe.y + SIGHT_MARGIN);
 }
 
 // Glisser le doigt déplace l'armée en travers de la route.

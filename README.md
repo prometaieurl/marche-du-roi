@@ -1,8 +1,10 @@
 # Le Dernier Rempart
 
 Un jeu médiéval pour téléphone, à jouer dans le navigateur. Morvaïn, le roi liche, marche sur
-Hautval, le dernier château libre du royaume. L'armée du roi tient la route devant la grande
-muraille : il faut la placer face aux morts qui descendent, vague après vague.
+Hautval, le dernier château libre du royaume. Une seule chaussée de pierre, suspendue au-dessus
+du vide, relie sa forteresse à la grande muraille : l'armée du roi la tient face aux morts qui
+descendent, vague après vague. Sous la chaussée, une mer de nuages à Brumeval, un marais noyé
+aux Marais de Cendre, une rivière de lave au Col du Corbeau.
 
 ## Jouer
 
@@ -33,6 +35,10 @@ Le jeu est en ligne : **https://prometaieurl.github.io/marche-du-roi/**
   météore, bénédiction), débloqués au fil de la campagne : on en emporte trois, choisis dans
   le menu avant la bataille. Leurs jauges se remplissent à chaque ennemi abattu.
 - Si l'armée est presque anéantie, la garnison du château envoie quelques chevaliers.
+- Les ennemis abattus sont projetés en arrière, ou par-dessus le parapet dans le vide. Abattre
+  des ennemis coup sur coup forme une série ; tous les 25, une prime de butin.
+- La caméra plonge vers la chaussée au début de chaque niveau, suit un peu l'armée, zoome à
+  l'arrivée des chefs et passe au ralenti quand un grand chef tombe.
 - Entre deux vagues, choisir une faveur parmi trois cartes.
 - Entre deux batailles, l'or améliore les six bâtiments du château. Les étoiles (selon l'état
   de la muraille) ouvrent les régions suivantes. Chaque défaite affaiblit l'ennemi du niveau.
@@ -60,7 +66,7 @@ Les fichiers à connaître, dans `src/` :
 - `main.js` : le jeu lui-même (armée, combats, pouvoirs des chefs, portes, vagues, interface).
 - `spells.js` : les sorts qui frappent l'ennemi. `towers.js` : les bastions et les tours.
   `level.js` : les portes et les chefs.
-- `world.js` : le décor (route, vallée, muraille).
+- `world.js` : le décor de chaque région (chaussée, gouffre, îles flottantes, muraille).
 - `crowd.js` : l'affichage des foules (des centaines de personnages animés).
 - `fx.js` et `audio.js` : les effets visuels et les sons.
 - `simulate.js` : un pilote automatique qui joue des niveaux en accéléré pour mesurer la

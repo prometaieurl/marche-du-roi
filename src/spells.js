@@ -204,7 +204,7 @@ export function createSpells({ scene, fx, enemies, hurt, play, flash, viewDir, a
     const { damage, splash } = SPELLS.meteore;
     for (const e of [...enemies]) {
       const d2 = (e.x - meteor.to.x) ** 2 + (e.z - meteor.to.z) ** 2;
-      if (d2 <= splash * splash) hurt(e, damage * meteor.power * (1 - 0.4 * Math.sqrt(d2) / splash), { magic: true });
+      if (d2 <= splash * splash) hurt(e, damage * meteor.power * (1 - 0.4 * Math.sqrt(d2) / splash), { magic: true, from: meteor.to });
     }
     fx.burst(meteor.to, 40, { hue: 0xff7a2a, from: 0.6, to: 0.1, life: 0.9, speed: 4.5, up: 3, lit: 1, spread: 0.8 });
     fx.burst(meteor.to, 20, { hue: 0x4a3f36, from: 0.6, to: 1.8, life: 1.6, speed: 2, up: 1.4, drag: 2, alpha: 0.6, spread: 1.2 });
